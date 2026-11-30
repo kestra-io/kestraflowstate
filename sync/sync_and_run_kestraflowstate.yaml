@@ -1,6 +1,6 @@
 id: sync_and_run_kestraflowstate
 namespace: kestra.devrel
-description: Syncs flows/ from kestraflowstate into a namespace and optionally runs every flow there. See the repo README for setup.
+description: Mirrors flows/ from kestraflowstate into a namespace (one child namespace per entry folder, deletions included) and optionally runs every flow there. See the repo README for setup.
 
 variables:
   repo_url: https://github.com/kestra-io/kestraflowstate
@@ -32,8 +32,8 @@ tasks:
       apiToken: "{{ secret('KESTRA_API_TOKEN') }}"
     gitDirectory: "{{ vars.git_directory }}"
     targetNamespace: "{{ inputs.target_namespace }}"
-    includeChildNamespaces: false
-    delete: false
+    includeChildNamespaces: true
+    delete: true
     dryRun: false
 
   - id: maybe_run
@@ -42,18 +42,21 @@ tasks:
     then:
       - id: list_flows
         type: io.kestra.plugin.core.http.Request
-        uri: "{{ vars.kestra_url }}/api/v1/{{ vars.tenant }}/flows/{{ inputs.target_namespace }}"
+        uri: "{{ vars.kestra_url }}/api/v1/{{ vars.tenant }}/flows/search"
+        params:
+          size: "1000"
+          "filters[namespace][PREFIX]": "{{ inputs.target_namespace }}"
         headers:
           Authorization: "Bearer {{ secret('KESTRA_API_TOKEN') }}"
 
       - id: run_all
         type: io.kestra.plugin.core.flow.Loop
-        values: "{{ outputs.list_flows.body | jq('[.[] | select(.disabled != true) | .id]') | first }}"
+        values: "{{ outputs.list_flows.body | jq('[.results[] | select(.disabled != true) | select(.namespace == \"' ~ inputs.target_namespace ~ '\" or (.namespace | startswith(\"' ~ inputs.target_namespace ~ '.\"))) | .namespace + \"/\" + .id]') | first }}"
         tasks:
           - id: run_flow
             type: io.kestra.plugin.core.flow.Subflow
-            namespace: "{{ inputs.target_namespace }}"
-            flowId: "{{ item.value }}"
+            namespace: "{{ item.value | split('/') | first }}"
+            flowId: "{{ item.value | split('/') | last }}"
             wait: true
             transmitFailed: true
             allowFailure: true
@@ -61,5 +64,5 @@ tasks:
   - id: log_result
     type: io.kestra.plugin.core.log.Log
     message: |
-      Synced commit {{ outputs.sync_flows.commitId ?? 'unknown' }} into {{ inputs.target_namespace }}.
+      Synced commit {{ outputs.sync_flows.commitId ?? 'unknown' }} into {{ inputs.target_namespace }} and its child namespaces.
       Run: {{ inputs.run ? 'yes' : 'no, sync only' }}

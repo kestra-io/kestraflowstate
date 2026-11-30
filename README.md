@@ -1,36 +1,54 @@
 # kestraflowstate
 
-Kestra hackathon submission. Workflows are built on the Jaffle Shop dataset and live in [`flows/`](flows/).
+Kestra hackathon entries and the flows that sync and screen them.
 
-## Run it
+Each entry is a folder under [`flows/`](flows/) holding one or more flows, scored together. A single `.yaml` directly in `flows/` also counts as an entry. [`flows/jaffle_shop/`](flows/jaffle_shop/) is an example: two flows built on the Jaffle Shop dataset.
 
-Two flows in [`sync/`](sync/) pull everything in `flows/` into a Kestra namespace (`hackathon` by default) and run it. Neither hardcodes flow names, so new files in `flows/` get picked up. Set `run` to false to sync without running, and `branch` to sync from somewhere other than `main`.
+> **Not tested yet.** `screen_submissions` and the sync flow's deletion and child-namespace changes haven't run end to end on a Kestra instance. The screening script was only checked on its own against sample entries, and the Gemini scoring step hasn't run at all. Test both before relying on the shortlist.
 
-- [`sync_and_run_kestraflowstate`](sync/sync_and_run_kestraflowstate.yaml) syncs, then runs every flow in the namespace. No checks.
-- [`safe_sync_and_run_kestraflowstate`](sync/safe_sync_and_run_kestraflowstate.yaml) scans the flows first, then calls the flow above. One failed check stops the sync.
+## Flows in `sync/`
 
-Each flow runs with its input defaults and in its own Loop iteration, so one failing flow doesn't stop the others or fail the sync execution. Check each flow's own execution in the target namespace.
+- [`sync_and_run_kestraflowstate`](sync/sync_and_run_kestraflowstate.yaml) mirrors `flows/` into a namespace (`hackathon` by default), one child namespace per entry folder. Flows deleted from GitHub are deleted in Kestra too, and local edits get overwritten. With `run` on, it then runs every flow there. No checks.
+- [`screen_submissions`](sync/screen_submissions.yaml) narrows the entries down to a shortlist for the judges, and writes a ranked CSV with one row per entry.
+
+### How screening works
+
+For each entry, in an Alpine container:
+
+1. **Valid:** `kestractl flows validate` against this Kestra instance.
+2. **Rules,** counted across all the entry's flows:
+   - at least 3 runnable tasks,
+   - at least 1 flowable task (Parallel, If, Switch or a loop),
+   - at least 1 trigger (event triggers are listed separately, since they're a bonus),
+   - at least 1 non-core plugin.
+3. **Risk flags:**
+   - tasks that run code (`scripts.*`, Docker, Kubernetes, SSH, Ansible, Terraform, task runners, `taskRunner` or `containerImage`),
+   - HTTP URLs built at runtime,
+   - DuckDB SQL that installs extensions or attaches remote storage,
+   - Subflows calling another namespace,
+   - with `skip_external` on, any host outside `allowed_url_prefixes`.
+4. **Test run:** only for entries that pass the rules and have no flags. They're deployed to `hackathon_screening.<entry>` with triggers disabled, then each flow runs once with its input defaults. A flow gets `run_timeout_seconds` to finish.
+
+Entries that pass the rules are then scored by Gemini, 1 to 10 on each judging criterion. Gemini also writes a short description, a strength and a concern for each. The CSV ranks entries by total score and marks the top `shortlist_size` (20 by default). Entries that failed the rules sit at the bottom with the reason.
+
+The screening is a filter, not a verdict:
+- A flow can be flagged for code that's harmless.
+- A flow can fail its test run only because it needs a secret or API key that screening doesn't have.
+
+The judges look at the shortlist and run those entries themselves.
 
 ### Setup (Kestra 2.0)
 
-- Deploy both sync flows to the same namespace.
-- Add a `KESTRA_API_TOKEN` secret there. The sync flows call the Kestra API with it.
-- Install the plugins: `git` for both, `script-shell` for the safe flow, and whatever the synced flows use (currently `jdbc-duckdb`, `serdes` and `ai`).
-- Set `kestra_url` so the Kestra worker can reach the webserver.
-- For the safe flow, mount the Docker socket into Kestra and set `kestra_url_from_docker` so a sibling container can reach the webserver. On Docker Desktop that's `host.docker.internal` plus the host port.
-- Each synced flow's description lists any setup of its own.
-
-### What the safe flow checks
-
-It runs in an Alpine container against the cloned repo:
-
-- `kestractl flows validate` passes.
-- No external code: no `scripts.*`, Docker, Kubernetes, SSH or task-runner task types (old `io.kestra.core.tasks.scripts.*` names included), and no `taskRunner` or `containerImage` anywhere.
-- Task types start with a prefix in `allowed_type_prefixes`.
-- Every URL outside text fields (`description`, `message`, `errorMessage`, `displayName`) starts with a prefix in `allowed_url_prefixes`. HTTP task URLs can only be literals or `{{ vars.x }}`, since a URL built at runtime can't be checked.
-- DuckDB SQL doesn't `INSTALL`/`ATTACH`, load `httpfs` or read s3, gcs or azure paths.
-- Subflows only call flows in their own namespace.
-
-Both allowlists are in the flow's `variables`. It's a static scan, so it catches obvious problems rather than proving a flow safe. AI tasks are allowed and send their prompts to the provider. Keep the target namespace's secrets to what the flows need.
-
-You can also import the files in `flows/` by hand and click **Execute** on each one.
+- Deploy both flows to the same namespace (`kestra.devrel` in the files).
+- Add these secrets there:
+  - `KESTRA_API_TOKEN`, an API token the flows use to call Kestra,
+  - `GEMINI_API_KEY` for the screening flow.
+- Install the plugins:
+  - `git`, needed by both flows,
+  - `script-shell` and `ai`, needed by the screening flow,
+  - whatever plugins the entries use (the example needs `jdbc-duckdb`, `serdes` and `ai`). Entries that use a plugin the instance doesn't have fail validation.
+- Set `kestra_url` in the sync flow so the Kestra worker can reach the webserver.
+- For the screening flow:
+  - mount the Docker socket into Kestra,
+  - set `kestra_url_from_docker` so a sibling container can reach the webserver (for example `host.docker.internal` plus the published port).
+- Synced flows keep their triggers in the mirror namespace, so scheduled entries will run there on their own schedule.
