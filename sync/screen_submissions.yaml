@@ -111,20 +111,13 @@ tasks:
           skip_external: "{{ inputs.skip_external }}"
           score: "{{ inputs.score }}"
 
-  - id: report
-    type: io.kestra.plugin.core.storage.Write
-    extension: .csv
-    content: |
-      {% for line in ({"rows": outputs.screen_entries.outputs, "n": inputs.shortlist_size} | jq('.n as $n | [.rows[] | .outputs.row | select(.entry != null) | . + {total: (if .ai.design then (.ai.technological_implementation + .ai.design + .ai.potential_impact + .ai.quality_of_idea) else null end)}] | sort_by([(if .rules_passed then 0 else 1 end), -(.total // -1)]) | [range(0; length) as $i | .[$i] + {rank: ($i + 1)}] | (["rank", "shortlist", "entry", "total", "technological_implementation", "design", "potential_impact", "quality_of_idea", "description", "strengths", "concerns", "valid", "validate_error", "failed_rules", "risk_flags", "external_hosts", "run_status", "runnable_tasks", "flowable_tasks", "triggers", "event_triggers", "non_core_plugins"] | @csv), (.[] | [.rank, (if .rank <= $n and .total != null then "yes" else "" end), .entry, .total, .ai.technological_implementation, .ai.design, .ai.potential_impact, .ai.quality_of_idea, .ai.description, .ai.strengths, .ai.concerns, .valid, .validate_error, .rules.failed_rules, .risks.risk_flags, .risks.external_hosts, .run_status, .rules.runnable_tasks, .rules.flowable_tasks, .rules.triggers, .rules.event_triggers, .rules.non_core_plugins] | @csv)')) %}{{ line }}
-      {% endfor %}
-
   - id: summary
     type: io.kestra.plugin.core.log.Log
     message: |
       Entries screened: {{ outputs.validate.vars.entries | length }}
       Passed the rules: {{ outputs.screen_entries.outputs | jq('[.[] | select(.outputs.row.rules_passed == true)] | length') | first }}
       Scored by AI: {{ outputs.screen_entries.outputs | jq('[.[] | select(.outputs.row.ai.design != null)] | length') | first }}
-      Shortlist CSV: {{ outputs.report.uri }}
+      The ranked list is in this execution's shortlist output.
 
   - id: warn_unscored
     type: io.kestra.plugin.core.flow.If
@@ -134,3 +127,25 @@ tasks:
         type: io.kestra.plugin.core.log.Log
         level: WARN
         message: Some entries passed the rules but have no AI score. Check the GEMINI_API_KEY secret in {{ flow.namespace }} and the score task in screen_entry.
+
+outputs:
+  - id: shortlist
+    type: JSON
+    description: Every entry, ranked by AI total score. Entries that failed validation or the rules come last.
+    value: |
+      {{ {"rows": outputs.screen_entries.outputs, "n": inputs.shortlist_size} | jq('.n as $n
+        | [.rows[] | .outputs.row | select(.entry != null)
+           | . + {total: (if .ai.design then (.ai.technological_implementation + .ai.design + .ai.potential_impact + .ai.quality_of_idea) else null end)}]
+        | sort_by([(if .rules_passed then 0 else 1 end), -(.total // -1)])
+        | [range(0; length) as $i | .[$i] | {
+            rank: ($i + 1),
+            shortlist: ($i < $n and .total != null),
+            entry, total,
+            technological_implementation: .ai.technological_implementation, design: .ai.design,
+            potential_impact: .ai.potential_impact, quality_of_idea: .ai.quality_of_idea,
+            description: .ai.description, strengths: .ai.strengths, concerns: .ai.concerns,
+            valid, validate_error, failed_rules: .rules.failed_rules,
+            risk_flags: .risks.risk_flags, external_hosts: .risks.external_hosts, run_status,
+            runnable_tasks: .rules.runnable_tasks, flowable_tasks: .rules.flowable_tasks,
+            triggers: .rules.triggers, event_triggers: .rules.event_triggers, non_core_plugins: .rules.non_core_plugins
+          }]') | first | toJson }}
