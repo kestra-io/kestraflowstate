@@ -6,12 +6,12 @@ Please submit your flows into the [`Flow Submissions`](Flow%20Submissions/) fold
 
 The `a_*.yaml` files at the top level are example flows (data, AI and infra tracks), not entries.
 
-> **Gemini scoring not tested yet.** The flows ran end to end on a local Kestra 2.0 EE against a sample repo of 8 entries (valid, invalid, weak, risky, external, multi-flow): sync with deletion, screening, test runs, the sandbox policy and the shortlist output. The AI scoring step has only run with `score` off or without a `GEMINI_API_KEY`, so its prompt and output haven't been checked.
+> **Gemini scoring not tested yet.** The flows ran end to end on a local Kestra 2.0 EE against a sample repo of 8 entries (valid, invalid, weak, risky, external, multi-flow): sync with deletion, screening, test runs, the sandbox policy, and both shortlist outputs. Ranking was also checked with stubbed AI scores. The AI scoring step has only run with `score` off or without a `GEMINI_API_KEY`, so its prompt and output haven't been checked.
 
 ## Flows in `sync/`
 
 - [`sync_and_run_kestraflowstate`](sync/sync_and_run_kestraflowstate.yaml) mirrors `Flow Submissions/` into a namespace (`hackathon` by default), one child namespace per entry folder. Flows deleted from GitHub are deleted in Kestra too, and local edits get overwritten. Invalid flows are skipped with a warning. With `run` on, it then runs every flow there. No checks.
-- [`screen_submissions`](sync/screen_submissions.yaml) narrows the entries down to a shortlist for the judges, and returns a ranked `shortlist` output with one row per entry. Nothing is written to storage.
+- [`screen_submissions`](sync/screen_submissions.yaml) narrows the entries down to a shortlist for the judges, and returns the ranking as two flow outputs: `shortlist` (JSON) and `shortlist_csv` (a CSV file for a spreadsheet).
 - [`screen_entry`](sync/screen_entry.yaml) screens one entry. `screen_submissions` calls it once per entry, so each entry gets its own execution and you can see at a glance which ones passed.
 - [`hackathon_sandbox_policy.yaml`](sync/hackathon_sandbox_policy.yaml) is a Kestra policy that blocks code-running plugins in `hackathon_screening`, where entries are test-run.
 
@@ -34,7 +34,7 @@ The `a_*.yaml` files at the top level are example flows (data, AI and infra trac
 2. **Test run,** if `run` is on and the entry is valid, passes the rules and has no flags. It's deployed to `hackathon_screening.<entry>` with triggers disabled, then each flow runs once with its input defaults and gets `run_timeout_seconds` to finish. The sandbox policy is a second line of defence here: if the risk check misses a code-running plugin, Kestra rejects the deploy and the entry's row says "deploy blocked".
 3. **AI score,** if `score` is on and the entry passes the rules. Gemini scores it 1 to 10 on each judging criterion and writes a short description, a strength and a concern.
 
-Each `screen_entry` execution returns its result as a `row` output. `screen_submissions` collects the rows into its `shortlist` flow output, ranked by total score, with `shortlist: true` on the top `shortlist_size` (20 by default). Entries that failed validation or the rules sit at the bottom with the reason.
+Each `screen_entry` execution returns its result as a `row` output. `screen_submissions` ranks the rows by total score once, marks the top `shortlist_size` (20 by default) with `shortlist: true`, and returns them as both outputs. Entries that failed validation or the rules sit at the bottom with the reason.
 
 The screening is a filter, not a verdict:
 - A flow can be flagged for code that's harmless.
