@@ -1,0 +1,259 @@
+id: screen_entry
+namespace: kestra.devrel
+description: Screens one hackathon entry for screen_submissions. Checks the rules and risk flags in parallel, test-runs a clean entry and optionally scores it with AI. A failed check shows as a warning on that task. See the repo README.
+
+variables:
+  kestra_url_from_docker: http://host.docker.internal:8080
+  tenant: main
+  kestractl_version: 3.12.2
+  run_namespace: hackathon_screening
+  run_timeout_seconds: 300
+  allowed_url_prefixes:
+    - https://huggingface.co/datasets/annageller/kestra/
+  gemini_model: gemini-2.5-flash
+  judging_criteria: |
+    Technological Implementation: How thoroughly and skillfully does the project use Kestra? Does the code reflect genuine effort and a working, non-trivial implementation?
+    Design: Does the project deliver a complete, coherent product experience, not just a technical proof of concept?
+    Potential Impact: Does the project make a credible, specific case for solving a real problem for a real audience? How useful can this workflow be for others in the same field of interest?
+    Quality of the Idea: Is this a creative, non-obvious use of Kestra, and does the entrant show genuine understanding of Kestra's capabilities?
+
+inputs:
+  - id: entry
+    type: STRING
+
+  - id: flows
+    type: FILE
+    description: Every flow in the entry, as one multi-document YAML file.
+
+  - id: valid
+    type: BOOL
+    defaults: true
+
+  - id: validate_error
+    type: STRING
+    defaults: ""
+
+  - id: run
+    type: BOOL
+    defaults: true
+
+  - id: skip_external
+    type: BOOL
+    defaults: true
+
+  - id: score
+    type: BOOL
+    defaults: true
+
+tasks:
+  - id: checks
+    type: io.kestra.plugin.core.flow.Parallel
+    tasks:
+      - id: rules
+        type: io.kestra.plugin.scripts.shell.Commands
+        taskRunner:
+          type: io.kestra.plugin.scripts.runner.docker.Docker
+        containerImage: alpine:3.20
+        inputFiles:
+          flows.yaml: "{{ inputs.flows }}"
+        description: 3+ runnable tasks, a flowable task, a trigger and a non-core plugin, counted across the entry's flows.
+        allowFailure: true
+        commands:
+          - |
+            set -eu
+            apk add -q --no-cache yq-go
+            TASKS=$(yq 'del(.triggers) | .. | select(tag == "!!map" and has("id") and has("type")) | .type | select(tag == "!!str")' flows.yaml | grep '\.' || true)
+            TRIGGERS=$(yq '.triggers[]?.type' flows.yaml | grep . || true)
+            list() { sort -u | tr '\n' ' ' | sed 's/ $//'; }
+
+            RUNNABLE=$(echo "$TASKS" | grep . | grep -vc '\.core\.flow\.' || true)
+            FLOWABLE=$(echo "$TASKS" | grep -E '\.core\.flow\.(Parallel|If|Switch|Loop|LoopUntil|ForEach|EachParallel|EachSequential|Dag|ForEachItem|Sequential)$' | sed 's/.*\.//' | list)
+            NTRIG=$(echo "$TRIGGERS" | grep -c . || true)
+            EVENT=$(echo "$TRIGGERS" | grep . | grep -v '\.core\.trigger\.Schedule' | sed 's/.*\.//' | list)
+            NONCORE=$(printf '%s\n%s\n' "$TASKS" "$TRIGGERS" | grep . | grep -vE '^io\.kestra\.(plugin\.)?core\.' | sed -E 's/\.[A-Z][A-Za-z0-9]*$//' | list)
+
+            FAILED=""
+            add() { FAILED="${FAILED}${FAILED:+; }$1"; }
+            [ "$RUNNABLE" -ge 3 ] || add "fewer than 3 runnable tasks ($RUNNABLE)"
+            [ -n "$FLOWABLE" ] || add "no flowable task"
+            [ "$NTRIG" -ge 1 ] || add "no trigger"
+            [ -n "$NONCORE" ] || add "no non-core plugin"
+
+            RUNNABLE=$RUNNABLE FLOWABLE=$FLOWABLE NTRIG=$NTRIG EVENT=$EVENT NONCORE=$NONCORE FAILED=$FAILED \
+            yq -n -o=json -I=0 '{"outputs": {"passed": (strenv(FAILED) == ""), "failed_rules": strenv(FAILED),
+              "runnable_tasks": (strenv(RUNNABLE) | to_number), "flowable_tasks": strenv(FLOWABLE), "triggers": (strenv(NTRIG) | to_number),
+              "event_triggers": strenv(EVENT), "non_core_plugins": strenv(NONCORE)}}' | sed 's/^/::/; s/$/::/'
+            [ -z "$FAILED" ] || { echo "Failed: $FAILED"; exit 1; }
+
+      - id: risks
+        type: io.kestra.plugin.scripts.shell.Commands
+        taskRunner:
+          type: io.kestra.plugin.scripts.runner.docker.Docker
+        containerImage: alpine:3.20
+        inputFiles:
+          flows.yaml: "{{ inputs.flows }}"
+        description: Code-running tasks, containers, runtime-built URLs, DuckDB extensions, cross-namespace Subflows and unlisted hosts. A flagged entry isn't test-run.
+        allowFailure: true
+        env:
+          ALLOWED_URLS: "{{ vars.allowed_url_prefixes | join(' ') }}"
+          SKIP_EXTERNAL: "{{ inputs.skip_external }}"
+        commands:
+          - |
+            set -eu
+            apk add -q --no-cache yq-go
+            # text-only fields can't fetch anything, so links in them don't count
+            yq -o=json -I=0 'del(.. | select(tag == "!!map") | (.description, .message, .errorMessage, .displayName))' flows.yaml > flows.json
+            q() { yq -p=json "$1" flows.json | grep . || true; }
+            FLAGS=""
+            flag() { FLAGS="${FLAGS}${FLAGS:+; }$1"; }
+
+            for t in $(q '.. | select(tag == "!!map" and has("type")) | .type | select(tag == "!!str")' | grep -E '\.scripts\.|\.docker\.|\.kubernetes\.|\.fs\.ssh\.|\.core\.runner\.|\.ansible\.|\.terraform\.' | sort -u); do
+              flag "runs code ($t)"
+            done
+            for k in $(q '.. | select(tag == "!!map") | keys | .[]' | grep -xE 'taskRunner|containerImage' | sort -u); do
+              flag "container or task runner ($k)"
+            done
+            for u in $(q '.. | select(tag == "!!map" and has("type")) | select(.type | test("core\.http\.")) | (.uri // .url // "")' | tr -d ' '); do
+              case "$u" in *'{''{'*) echo "$u" | grep -qE '^\{\{vars\.[A-Za-z0-9_]+\}\}' || flag "HTTP URL built at runtime ($u)" ;; esac
+            done
+            q '.. | select(tag == "!!map" and has("sql")) | .sql' | grep -qiE 'install|attach|httpfs|s3://|gcs://|az://' \
+              && flag "SQL loads an extension or remote storage"
+            q '.. | select(tag == "!!map" and has("type")) | select(.type | test("core\.flow\.(Subflow|ForEachItem)")) | (.namespace // "")' \
+              | grep -vqE '^\{\{ *flow\.namespace *\}\}$' && flag "calls a flow in another namespace"
+
+            HOSTS=""
+            for u in $(grep -oE "https?://[^\"' )>,]+" flows.json | sort -u); do
+              ok=0; for p in $ALLOWED_URLS; do case "$u" in "$p"*) ok=1 ;; esac; done
+              [ "$ok" = 1 ] || HOSTS="$HOSTS $(echo "$u" | cut -d/ -f3)"
+            done
+            HOSTS=$(echo $HOSTS | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')
+            [ -n "$HOSTS" ] && [ "$SKIP_EXTERNAL" = true ] && flag "external hosts ($HOSTS)"
+
+            FLAGS=$FLAGS HOSTS=$HOSTS yq -n -o=json -I=0 \
+              '{"outputs": {"clean": (strenv(FLAGS) == ""), "risk_flags": strenv(FLAGS), "external_hosts": strenv(HOSTS)}}' | sed 's/^/::/; s/$/::/'
+            [ -z "$FLAGS" ] || { echo "Flagged: $FLAGS"; exit 1; }
+
+  - id: maybe_test_run
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ inputs.run and inputs.valid and outputs.rules.vars.passed and outputs.risks.vars.clean }}"
+    then:
+      - id: test_run
+        type: io.kestra.plugin.scripts.shell.Commands
+        taskRunner:
+          type: io.kestra.plugin.scripts.runner.docker.Docker
+        containerImage: alpine:3.20
+        inputFiles:
+          flows.yaml: "{{ inputs.flows }}"
+        description: Deploys a copy into run_namespace with triggers disabled and runs each flow once with its input defaults.
+        allowFailure: true
+        env:
+          KESTRA_API_TOKEN: "{{ secret('KESTRA_API_TOKEN') }}"
+          NS: "{{ vars.run_namespace }}.{{ inputs.entry }}"
+        commands:
+          - |
+            set -eu
+            apk add -q --no-cache yq-go
+            case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
+            wget -qO /usr/local/bin/kestractl \
+              "https://github.com/kestra-io/kestractl/releases/download/v{{ vars.kestractl_version }}/kestractl_{{ vars.kestractl_version }}_linux_${ARCH}"
+            chmod +x /usr/local/bin/kestractl
+            kc() { kestractl --host "{{ vars.kestra_url_from_docker }}" --tenant "{{ vars.tenant }}" --token "$KESTRA_API_TOKEN" "$@"; }
+
+            mkdir deploy && cd deploy
+            yq -s '"flow_" + $index' ".namespace = \"$NS\" | with(.triggers[]?; .disabled = true)" ../flows.yaml
+            # the hackathon-sandbox policy rejects code-running plugins here, even if the risks check missed one
+            BLOCKED=$(kc flows deploy . --override 2>&1 | grep ' FAILED ' | sed 's/.*FAILED *//' | tr '\n' ' ' || true)
+            if [ -n "$BLOCKED" ]; then
+              echo "Deploy blocked: $BLOCKED"
+              B="deploy blocked: $BLOCKED" yq -n -o=json -I=0 '{"outputs": {"run_status": strenv(B)}}' | sed 's/^/::/; s/$/::/'
+              exit 1
+            fi
+
+            STATUS=""; ALL_OK=true
+            for f in flow_*.yml; do
+              ID=$(yq '.id' "$f")
+              ST=$(timeout {{ vars.run_timeout_seconds }} kestractl --host "{{ vars.kestra_url_from_docker }}" --tenant "{{ vars.tenant }}" --token "$KESTRA_API_TOKEN" \
+                    executions run "$NS" "$ID" --wait -o json 2>/dev/null | sed -n '/^{/,$p' | yq -p=json '.state.current' 2>/dev/null || echo TIMEOUT)
+              echo "$ID: $ST"
+              STATUS="${STATUS}${STATUS:+; }$ID=${ST:-UNKNOWN}"
+              [ "$ST" = SUCCESS ] || ALL_OK=false
+            done
+            STATUS=$STATUS yq -n -o=json -I=0 '{"outputs": {"run_status": strenv(STATUS)}}' | sed 's/^/::/; s/$/::/'
+            [ "$ALL_OK" = true ] || exit 1
+
+  - id: maybe_score
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ inputs.score and inputs.valid and outputs.rules.vars.passed }}"
+    then:
+      - id: score
+        type: io.kestra.plugin.ai.completion.ChatCompletion
+        allowFailure: true
+        provider:
+          type: io.kestra.plugin.ai.provider.GoogleGemini
+          apiKey: "{{ secret('GEMINI_API_KEY') }}"
+          modelName: "{{ vars.gemini_model }}"
+        configuration:
+          temperature: 0.2
+          responseFormat:
+            type: JSON
+            jsonSchema:
+              type: object
+              properties:
+                technological_implementation:
+                  type: integer
+                  description: Score from 1 to 10.
+                design:
+                  type: integer
+                  description: Score from 1 to 10.
+                potential_impact:
+                  type: integer
+                  description: Score from 1 to 10.
+                quality_of_idea:
+                  type: integer
+                  description: Score from 1 to 10.
+                description:
+                  type: string
+                  description: Two or three sentences for a judge on what the entry does and who it is for.
+                strengths:
+                  type: string
+                  description: One sentence.
+                concerns:
+                  type: string
+                  description: One sentence. Say "none" if there are none.
+              required: [technological_implementation, design, potential_impact, quality_of_idea, description, strengths, concerns]
+        messages:
+          - type: SYSTEM
+            content: |
+              You screen entries for a Kestra hackathon so human judges can focus on a shortlist.
+              Score each criterion from 1 to 10, where 5 is a typical working entry and 9 or 10 is rare.
+              Base every score on the flow YAML and the screening results you are given. Don't reward length or comments for their own sake.
+              A test run that failed because a secret, API key or KV value was missing is normal in screening and shouldn't lower the score much.
+              A run that failed for other reasons should lower Technological Implementation.
+
+              Judging criteria, equally weighted:
+              {{ vars.judging_criteria }}
+          - type: USER
+            content: |
+              Entry: {{ inputs.entry }}
+
+              Rules check: {{ outputs.rules.vars | toJson }}
+              Risk flags: {{ outputs.risks.vars | toJson }}
+              Test run: {{ outputs.test_run.vars.run_status ?? 'not run' }}
+
+              Flow YAML:
+              {{ read(inputs.flows) }}
+
+outputs:
+  - id: row
+    type: JSON
+    value: |
+      {{ {
+        "entry": inputs.entry,
+        "valid": inputs.valid,
+        "validate_error": inputs.validate_error,
+        "rules_passed": inputs.valid and outputs.rules.vars.passed,
+        "rules": outputs.rules.vars,
+        "risks": outputs.risks.vars,
+        "run_status": outputs.test_run.vars.run_status ?? (inputs.run ? 'not run (invalid, rules or risk flags)' : 'not run'),
+        "ai": outputs.score.jsonOutput ?? {}
+      } | toJson }}
