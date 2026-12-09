@@ -33,6 +33,7 @@ tasks:
     gitDirectory: "{{ vars.git_directory }}"
     targetNamespace: "{{ inputs.target_namespace }}"
     includeChildNamespaces: true
+    ignoreInvalidFlows: true
     delete: true
     dryRun: false
 

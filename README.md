@@ -6,32 +6,35 @@ Please submit your flows into the [`Flow Submissions`](Flow%20Submissions/) fold
 
 The `a_*.yaml` files at the top level are example flows (data, AI and infra tracks), not entries.
 
-> **Gemini scoring not tested yet.** Both flows ran end to end on a local Kestra 2.0 against this repo: sync, deletion-enabled mirror, screening, test run and the CSV report. The AI scoring step has only run without a `GEMINI_API_KEY`, so its prompt and output haven't been checked.
+> **Gemini scoring not tested yet.** The flows ran end to end on a local Kestra 2.0 EE against a sample repo of 8 entries (valid, invalid, weak, risky, external, multi-flow): sync with deletion, screening, test runs, the sandbox policy and the CSV report. The AI scoring step has only run with `score` off or without a `GEMINI_API_KEY`, so its prompt and output haven't been checked.
 
 ## Flows in `sync/`
 
-- [`sync_and_run_kestraflowstate`](sync/sync_and_run_kestraflowstate.yaml) mirrors `Flow Submissions/` into a namespace (`hackathon` by default), one child namespace per entry folder. Flows deleted from GitHub are deleted in Kestra too, and local edits get overwritten. With `run` on, it then runs every flow there. No checks.
+- [`sync_and_run_kestraflowstate`](sync/sync_and_run_kestraflowstate.yaml) mirrors `Flow Submissions/` into a namespace (`hackathon` by default), one child namespace per entry folder. Flows deleted from GitHub are deleted in Kestra too, and local edits get overwritten. Invalid flows are skipped with a warning. With `run` on, it then runs every flow there. No checks.
 - [`screen_submissions`](sync/screen_submissions.yaml) narrows the entries down to a shortlist for the judges, and writes a ranked CSV with one row per entry.
+- [`screen_entry`](sync/screen_entry.yaml) screens one entry. `screen_submissions` calls it once per entry, so each entry gets its own execution and you can see at a glance which ones passed.
+- [`hackathon_sandbox_policy.yaml`](sync/hackathon_sandbox_policy.yaml) is a Kestra policy that blocks code-running plugins in `hackathon_screening`, where entries are test-run.
 
 ### How screening works
 
-For each entry, in an Alpine container:
+`screen_submissions` clones the repo and validates every flow with one `kestractl flows validate` call. It groups the files into entries, then runs `screen_entry` for each, 5 at a time. Inside `screen_entry`:
 
-1. **Valid:** `kestractl flows validate` against this Kestra instance.
-2. **Rules,** counted across all the entry's flows:
-   - at least 3 runnable tasks,
-   - at least 1 flowable task (Parallel, If, Switch or a loop),
-   - at least 1 trigger (event triggers are listed separately, since they're a bonus),
-   - at least 1 non-core plugin.
-3. **Risk flags:**
-   - tasks that run code (`scripts.*`, Docker, Kubernetes, SSH, Ansible, Terraform, task runners, `taskRunner` or `containerImage`),
-   - HTTP URLs built at runtime,
-   - DuckDB SQL that installs extensions or attaches remote storage,
-   - Subflows calling another namespace,
-   - with `skip_external` on, any host outside `allowed_url_prefixes`.
-4. **Test run:** only for entries that pass the rules and have no flags. They're deployed to `hackathon_screening.<entry>` with triggers disabled, then each flow runs once with its input defaults. A flow gets `run_timeout_seconds` to finish.
+1. **Rules and risk flags** run in parallel. A task that finds a problem ends in WARNING, so failed checks stand out in the execution view.
+   - Rules, counted across all the entry's flows:
+     - at least 3 runnable tasks,
+     - at least 1 flowable task (Parallel, If, Switch or a loop),
+     - at least 1 trigger (event triggers are listed separately, since they're a bonus),
+     - at least 1 non-core plugin.
+   - Risk flags:
+     - tasks that run code (`scripts.*`, Docker, Kubernetes, SSH, Ansible, Terraform, task runners, `taskRunner` or `containerImage`),
+     - HTTP URLs built at runtime,
+     - DuckDB SQL that installs extensions or attaches remote storage,
+     - Subflows calling another namespace,
+     - with `skip_external` on, any host outside `allowed_url_prefixes`.
+2. **Test run,** if `run` is on and the entry is valid, passes the rules and has no flags. It's deployed to `hackathon_screening.<entry>` with triggers disabled, then each flow runs once with its input defaults and gets `run_timeout_seconds` to finish. The sandbox policy is a second line of defence here: if the risk check misses a code-running plugin, Kestra rejects the deploy and the CSV says "deploy blocked".
+3. **AI score,** if `score` is on and the entry passes the rules. Gemini scores it 1 to 10 on each judging criterion and writes a short description, a strength and a concern.
 
-Entries that pass the rules are then scored by Gemini, 1 to 10 on each judging criterion. Gemini also writes a short description, a strength and a concern for each. The CSV ranks entries by total score and marks the top `shortlist_size` (20 by default). Entries that failed the rules sit at the bottom with the reason.
+The CSV ranks entries by total score and marks the top `shortlist_size` (20 by default). Entries that failed validation or the rules sit at the bottom with the reason.
 
 The screening is a filter, not a verdict:
 - A flow can be flagged for code that's harmless.
@@ -41,16 +44,17 @@ The judges look at the shortlist and run those entries themselves.
 
 ### Setup (Kestra 2.0)
 
-- Deploy both flows to the same namespace (`kestra.devrel` in the files).
+- Deploy the three flows to the same namespace (`kestra.devrel` in the files).
+- Create the sandbox policy: `kestractl policies create -f sync/hackathon_sandbox_policy.yaml`.
 - Add these secrets there:
   - `KESTRA_API_TOKEN`, an API token the flows use to call Kestra,
-  - `GEMINI_API_KEY` for the screening flow.
+  - `GEMINI_API_KEY`, only if you run screening with `score` on.
 - Install the plugins:
   - `git`, needed by both flows,
   - `script-shell` and `ai`, needed by the screening flow,
   - whatever plugins the entries use (the jaffle examples need `jdbc-duckdb`, `serdes` and `ai`). Entries that use a plugin the instance doesn't have fail validation.
 - Set `kestra_url` in the sync flow so the Kestra worker can reach the webserver.
-- For the screening flow:
+- For screening:
   - mount the Docker socket into Kestra,
   - set `kestra_url_from_docker` so a sibling container can reach the webserver (for example `host.docker.internal` plus the published port).
 - Synced flows keep their triggers in the mirror namespace, so scheduled entries will run there on their own schedule.

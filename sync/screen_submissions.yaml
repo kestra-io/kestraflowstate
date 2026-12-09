@@ -1,6 +1,6 @@
 id: screen_submissions
 namespace: kestra.devrel
-description: Screens every hackathon entry in Flow Submissions/ (valid YAML, rules, risk flags, a test run), scores the entries that pass with AI and writes a ranked CSV shortlist for the judges. See the repo README.
+description: Screens every hackathon entry in Flow Submissions/ and writes a ranked CSV shortlist for the judges. Validates all flows at once, then runs screen_entry for each entry. See the repo README.
 
 variables:
   repo_url: https://github.com/kestra-io/kestraflowstate
@@ -8,16 +8,6 @@ variables:
   kestra_url_from_docker: http://host.docker.internal:8080
   tenant: main
   kestractl_version: 3.12.2
-  run_namespace: hackathon_screening
-  run_timeout_seconds: 300
-  gemini_model: gemini-2.5-flash
-  allowed_url_prefixes:
-    - https://huggingface.co/datasets/annageller/kestra/
-  judging_criteria: |
-    Technological Implementation: How thoroughly and skillfully does the project use Kestra? Does the code reflect genuine effort and a working, non-trivial implementation?
-    Design: Does the project deliver a complete, coherent product experience, not just a technical proof of concept?
-    Potential Impact: Does the project make a credible, specific case for solving a real problem for a real audience? How useful can this workflow be for others in the same field of interest?
-    Quality of the Idea: Is this a creative, non-obvious use of Kestra, and does the entrant show genuine understanding of Kestra's capabilities?
 
 inputs:
   - id: branch
@@ -31,7 +21,12 @@ inputs:
 
   - id: skip_external
     type: BOOL
-    displayName: Don't test-run entries that call hosts outside allowed_url_prefixes
+    displayName: Don't test-run entries that call hosts outside the allowlist
+    defaults: true
+
+  - id: score
+    type: BOOL
+    displayName: Score entries that pass the rules with AI (needs a GEMINI_API_KEY secret)
     defaults: true
 
   - id: shortlist_size
@@ -39,7 +34,7 @@ inputs:
     defaults: 20
 
 tasks:
-  - id: screen
+  - id: prepare
     type: io.kestra.plugin.core.flow.WorkingDirectory
     tasks:
       - id: clone
@@ -47,8 +42,9 @@ tasks:
         url: "{{ vars.repo_url }}"
         branch: "{{ inputs.branch }}"
 
-      - id: check
+      - id: validate
         type: io.kestra.plugin.scripts.shell.Commands
+        description: Validates every flow with one kestractl call, then groups the files into entries (a folder or a single file each).
         taskRunner:
           type: io.kestra.plugin.scripts.runner.docker.Docker
         containerImage: alpine:3.20
@@ -56,212 +52,85 @@ tasks:
           - out/*.yaml
         env:
           KESTRA_API_TOKEN: "{{ secret('KESTRA_API_TOKEN') }}"
-          KESTRA_URL: "{{ vars.kestra_url_from_docker }}"
-          TENANT: "{{ vars.tenant }}"
-          KESTRACTL_VERSION: "{{ vars.kestractl_version }}"
           FLOW_DIR: "{{ vars.git_directory }}"
-          ALLOWED_URLS: "{{ vars.allowed_url_prefixes | join(' ') }}"
-          SKIP_EXTERNAL: "{{ inputs.skip_external }}"
-          RUN: "{{ inputs.run }}"
-          RUN_NAMESPACE: "{{ vars.run_namespace }}"
-          RUN_TIMEOUT: "{{ vars.run_timeout_seconds }}"
         commands:
           - |
             set -eu
-            # split on newlines only: the submissions folder has a space in its name
-            IFS='
-            '
             apk add -q --no-cache yq-go
             case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
             wget -qO /usr/local/bin/kestractl \
-              "https://github.com/kestra-io/kestractl/releases/download/v${KESTRACTL_VERSION}/kestractl_${KESTRACTL_VERSION}_linux_${ARCH}"
+              "https://github.com/kestra-io/kestractl/releases/download/v{{ vars.kestractl_version }}/kestractl_{{ vars.kestractl_version }}_linux_${ARCH}"
             chmod +x /usr/local/bin/kestractl
-            kc() { kestractl --host "$KESTRA_URL" --tenant "$TENANT" --token "$KESTRA_API_TOKEN" "$@" 2>/dev/null; }
-            
-            CODE='\.scripts\.|\.docker\.|\.kubernetes\.|\.fs\.ssh\.|\.core\.runner\.|\.ansible\.|\.terraform\.'
-            FLOWABLE_RE='\.core\.flow\.(Parallel|If|Switch|Loop|LoopUntil|ForEach|EachParallel|EachSequential|Dag|ForEachItem|Sequential)$'
-            TEXT_FIELDS='(.description, .message, .errorMessage, .displayName)'
-            lines() { grep . || true; }
+
+            kestractl flows validate "$FLOW_DIR" -o json \
+              --host "{{ vars.kestra_url_from_docker }}" --tenant "{{ vars.tenant }}" --token "$KESTRA_API_TOKEN" > validate.json 2>/dev/null || true
+            yq -p=json -o=json '.' validate.json > /dev/null  # fail early if kestractl didn't return JSON
+
+            # split on newlines only: the submissions folder has a space in its name
+            IFS='
+            '
             mkdir -p out rows
-            
-            # An entry is a folder under FLOW_DIR (all its flows scored together) or a single top-level flow file.
-            { for d in "$FLOW_DIR"/*/; do [ -d "$d" ] && echo "$d"; done
-              find "$FLOW_DIR" -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \); } | sort > entries.txt
-            
-            while read -r path; do
+            for path in $(find "$FLOW_DIR" -mindepth 1 -maxdepth 1 \( -type d -o -name '*.yaml' -o -name '*.yml' \) | sort); do
               E=$(basename "$path"); E=${E%.yaml}; E=${E%.yml}
               E=$(echo "$E" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_\n' '_')
-              FILES=$(find "$path" -type f \( -name '*.yaml' -o -name '*.yml' \) | sort)
-              : > "out/$E.yaml"
-              for f in $FILES; do printf '# file: %s\n' "$f" >> "out/$E.yaml"; cat "$f" >> "out/$E.yaml"; printf '\n---\n' >> "out/$E.yaml"; done
-            
-              # valid
-              if kestractl --host "$KESTRA_URL" --tenant "$TENANT" --token "$KESTRA_API_TOKEN" flows validate "$path" > validate.log 2>&1; then VALID=true; VALIDATE_ERR=""
-              else VALID=false; VALIDATE_ERR=$(grep -vE '^[[:space:]]*$|new version|Download it' validate.log | tail -3 | tr '\n' ' ' | cut -c1-400); fi
-            
-              # rules, counted across every flow in the entry
-              TASKS=""; TRIGGERS=""; FLAGS=""; HOSTS=""
-              flag() { FLAGS="${FLAGS}${FLAGS:+; }$1"; }
-              for f in $FILES; do
-                J=$(yq -o=json "del(.. | select(tag == \"!!map\") | $TEXT_FIELDS)" "$f" 2>/dev/null || echo '{}')
-                TASKS="$TASKS
-            $(echo "$J" | yq -p=json 'del(.triggers) | .. | select(tag == "!!map" and has("id") and has("type")) | .type | select(tag == "!!str")' | grep '\.' || true)"
-                TRIGGERS="$TRIGGERS
-            $(echo "$J" | yq -p=json '.triggers[]?.type' | lines)"
-            
-                # risk flags
-                for t in $(echo "$J" | yq -p=json '.. | select(tag == "!!map" and has("type")) | .type | select(tag == "!!str")' | grep -E "$CODE" | sort -u); do flag "runs code ($t)"; done
-                for k in $(echo "$J" | yq -p=json '.. | select(tag == "!!map") | keys | .[]' | grep -xE 'taskRunner|containerImage' | sort -u); do flag "container or task runner ($k)"; done
-                for u in $(echo "$J" | yq -p=json '.. | select(tag == "!!map" and has("type")) | select(.type | test("core\.http\.")) | (.uri // .url // "")' | lines | tr -d ' '); do
-                  case "$u" in *'{''{'*) echo "$u" | grep -qE '^\{\{vars\.[A-Za-z0-9_]+\}\}' || flag "HTTP URL built at runtime ($u)" ;; esac
-                done
-                echo "$J" | yq -p=json '.. | select(tag == "!!map" and has("sql")) | .sql' | grep -qiE 'install|attach|httpfs|s3://|gcs://|az://' && flag "SQL loads an extension or remote storage"
-                echo "$J" | yq -p=json '.. | select(tag == "!!map" and has("type")) | select(.type | test("core\.flow\.(Subflow|ForEachItem)")) | (.namespace // "")' \
-                  | lines | grep -vqE '^\{\{ *flow\.namespace *\}\}$' && flag "calls a flow in another namespace"
-                for u in $(echo "$J" | grep -oE "https?://[^\"' )>,]+" | sort -u); do
-                  ok=0; for p in $(echo "$ALLOWED_URLS" | tr ' ' '\n'); do case "$u" in "$p"*) ok=1 ;; esac; done
-                  [ "$ok" = 1 ] || HOSTS="$HOSTS $(echo "$u" | cut -d/ -f3)"
-                done
+              : > "out/$E.yaml"; ERRORS=""
+              for f in $(find "$path" -type f \( -name '*.yaml' -o -name '*.yml' \) | sort); do
+                { echo '---'; echo "# file: $f"; cat "$f"; echo; } >> "out/$E.yaml"
+                ERR=$(F="$f" yq -p=json -o=yaml '.[] | select(.file_path == strenv(F) and .success != true) | (.constraints // ["invalid"]) | join(", ")' validate.json)
+                [ -z "$ERR" ] || ERRORS="${ERRORS}${ERRORS:+; }$(basename "$f"): $ERR"
               done
-              HOSTS=$(echo $HOSTS | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')
-              [ -n "$HOSTS" ] && [ "$SKIP_EXTERNAL" = true ] && flag "external hosts ($HOSTS)"
-            
-              TASKS=$(echo "$TASKS" | lines); TRIGGERS=$(echo "$TRIGGERS" | lines)
-              RUNNABLE=$(echo "$TASKS" | lines | grep -vc '\.core\.flow\.' || true)
-              FLOWABLE=$(echo "$TASKS" | grep -E "$FLOWABLE_RE" | sed 's/.*\.//' | sort -u | tr '\n' ' ' | sed 's/ $//')
-              NTRIG=$(echo "$TRIGGERS" | lines | wc -l | tr -d ' ')
-              EVENT=$(echo "$TRIGGERS" | grep -vE '\.core\.trigger\.Schedule' | lines | sed 's/.*\.//' | sort -u | tr '\n' ' ' | sed 's/ $//')
-              NONCORE=$(printf '%s\n%s\n' "$TASKS" "$TRIGGERS" | lines | grep -vE '^io\.kestra\.(plugin\.)?core\.' | sed -E 's/\.[A-Z][A-Za-z0-9]*$//' | sort -u | tr '\n' ' ' | sed 's/ $//')
-              FAILED=""
-              [ "$VALID" = true ] || FAILED="${FAILED}${FAILED:+; }invalid YAML"
-              [ "$RUNNABLE" -ge 3 ] || FAILED="${FAILED}${FAILED:+; }fewer than 3 runnable tasks ($RUNNABLE)"
-              [ -n "$FLOWABLE" ] || FAILED="${FAILED}${FAILED:+; }no flowable task"
-              [ "$NTRIG" -ge 1 ] || FAILED="${FAILED}${FAILED:+; }no trigger"
-              [ -n "$NONCORE" ] || FAILED="${FAILED}${FAILED:+; }no non-core plugin"
-            
-              # run: deploy a copy with triggers disabled into its own namespace, then execute each flow with its defaults
-              RUN_STATUS="not run"
-              if [ "$RUN" = true ] && [ -z "$FAILED" ] && [ -z "$FLAGS" ]; then
-                NS="$RUN_NAMESPACE.$E"; RUN_STATUS=""; mkdir -p deploy/$E
-                for f in $FILES; do
-                  yq ".namespace = \"$NS\" | with(.triggers[]?; .disabled = true)" "$f" > "deploy/$E/$(basename "$f")"
-                done
-                if kc flows deploy deploy/$E --override > deploy.log; then
-                  for f in deploy/$E/*; do
-                    ID=$(yq '.id' "$f")
-                    ST=$(timeout "$RUN_TIMEOUT" kestractl --host "$KESTRA_URL" --tenant "$TENANT" --token "$KESTRA_API_TOKEN" \
-                          executions run "$NS" "$ID" --wait -o json 2>/dev/null | sed -n '/^{/,$p' | yq -p=json '.state.current' 2>/dev/null || echo TIMEOUT)
-                    RUN_STATUS="${RUN_STATUS}${RUN_STATUS:+; }$ID=${ST:-UNKNOWN}"
-                  done
-                else RUN_STATUS="deploy failed"; fi
-              elif [ "$RUN" = true ]; then RUN_STATUS="skipped (rules or risk flags)"; fi
-            
-              E="$E" FILES="$FILES" VALID="$VALID" VALIDATE_ERR="$VALIDATE_ERR" RUNNABLE="$RUNNABLE" FLOWABLE="$FLOWABLE" NTRIG="$NTRIG" \
-              EVENT="$EVENT" NONCORE="$NONCORE" FAILED="$FAILED" FLAGS="$FLAGS" HOSTS="$HOSTS" RUN_STATUS="$RUN_STATUS" \
-              yq -n -o=json -I=0 '{
-                "entry": strenv(E), "files": (strenv(FILES) | split("\n") | map(select(. != ""))),
-                "valid": (strenv(VALID) == "true"), "validate_error": strenv(VALIDATE_ERR),
-                "runnable_tasks": (strenv(RUNNABLE) | to_number), "flowable_tasks": strenv(FLOWABLE),
-                "triggers": (strenv(NTRIG) | to_number), "event_triggers": strenv(EVENT), "non_core_plugins": strenv(NONCORE),
-                "rules_passed": (strenv(FAILED) == ""), "failed_rules": strenv(FAILED),
-                "risk_flags": strenv(FLAGS), "external_hosts": strenv(HOSTS), "run_status": strenv(RUN_STATUS)}' > "rows/$E.json"
-              echo "$E: rules ${FAILED:-ok} | flags ${FLAGS:-none} | run $RUN_STATUS"
-            done < entries.txt
-            
-            DETAILS=$(yq ea -o=json -I=0 '. as $i ireduce ({}; .[$i.entry] = $i)' rows/*.json)
-            TO_SCORE=$(yq ea -o=json -I=0 '[select(.rules_passed) | .entry]' rows/*.json)
-            echo "::{\"outputs\":{\"details\":$DETAILS,\"to_score\":$TO_SCORE}}::"
+              echo "$E: ${ERRORS:-valid}"
+              E=$E ERRORS=$ERRORS yq -n -o=json -I=0 '{"entry": strenv(E), "valid": (strenv(ERRORS) == ""), "error": strenv(ERRORS)}' > "rows/$E.json"
+            done
 
-  - id: has_entries_to_score
-    type: io.kestra.plugin.core.flow.If
-    condition: "{{ outputs.check.vars.to_score | length > 0 }}"
-    then:
-      - id: ai_score
-        type: io.kestra.plugin.core.flow.Loop
-        values: "{{ outputs.check.vars.to_score }}"
-        concurrencyLimit: 4
-        outputs:
-          - id: result
-            type: JSON
-            value: "{{ outputs.score.jsonOutput ?? '{}' }}"
-        tasks:
-          - id: score
-            type: io.kestra.plugin.ai.completion.ChatCompletion
-            allowFailure: true
-            provider:
-              type: io.kestra.plugin.ai.provider.GoogleGemini
-              apiKey: "{{ secret('GEMINI_API_KEY') }}"
-              modelName: "{{ vars.gemini_model }}"
-            configuration:
-              temperature: 0.2
-              responseFormat:
-                type: JSON
-                jsonSchema:
-                  type: object
-                  properties:
-                    technological_implementation:
-                      type: integer
-                      description: Score from 1 to 10.
-                    design:
-                      type: integer
-                      description: Score from 1 to 10.
-                    potential_impact:
-                      type: integer
-                      description: Score from 1 to 10.
-                    quality_of_idea:
-                      type: integer
-                      description: Score from 1 to 10.
-                    description:
-                      type: string
-                      description: Two or three sentences for a judge on what the entry does and who it is for.
-                    strengths:
-                      type: string
-                      description: One sentence.
-                    concerns:
-                      type: string
-                      description: One sentence. Say "none" if there are none.
-                  required: [technological_implementation, design, potential_impact, quality_of_idea, description, strengths, concerns]
-            messages:
-              - type: SYSTEM
-                content: |
-                  You screen entries for a Kestra hackathon so human judges can focus on a shortlist.
-                  Score each criterion from 1 to 10, where 5 is a typical working entry and 9 or 10 is rare.
-                  Base every score on the flow YAML and the screening results you are given. Don't reward length or comments for their own sake.
-                  A test run that failed because a secret, API key or KV value was missing is normal in screening and shouldn't lower the score much.
-                  A run that failed for other reasons should lower Technological Implementation.
+            ENTRIES=$(yq ea -o=json -I=0 '[.entry]' rows/*.json)
+            VALIDATION=$(yq ea -o=json -I=0 '. as $i ireduce ({}; .[$i.entry] = $i)' rows/*.json)
+            echo "::{\"outputs\":{\"entries\":$ENTRIES,\"validation\":$VALIDATION}}::"
 
-                  Judging criteria, equally weighted:
-                  {{ vars.judging_criteria }}
-              - type: USER
-                content: |
-                  Entry: {{ item.value }}
-
-                  Screening results (rules check, risk flags, test run):
-                  {{ outputs.check.vars.details[item.value] | toJson }}
-
-                  Flow YAML:
-                  {{ read(outputs.check.outputFiles['out/' ~ item.value ~ '.yaml']) }}
+  - id: screen_entries
+    type: io.kestra.plugin.core.flow.Loop
+    values: "{{ outputs.validate.vars.entries }}"
+    concurrencyLimit: 5
+    outputs:
+      - id: row
+        type: JSON
+        value: "{{ outputs.screen.outputs.row ?? '{}' }}"
+    tasks:
+      - id: screen
+        type: io.kestra.plugin.core.flow.Subflow
+        namespace: "{{ flow.namespace }}"
+        flowId: screen_entry
+        wait: true
+        transmitFailed: false
+        inputs:
+          entry: "{{ item.value }}"
+          flows: "{{ outputs.validate.outputFiles['out/' ~ item.value ~ '.yaml'] }}"
+          valid: "{{ outputs.validate.vars.validation[item.value].valid }}"
+          validate_error: "{{ outputs.validate.vars.validation[item.value].error }}"
+          run: "{{ inputs.run }}"
+          skip_external: "{{ inputs.skip_external }}"
+          score: "{{ inputs.score }}"
 
   - id: report
     type: io.kestra.plugin.core.storage.Write
     extension: .csv
     content: |
-      {% for line in ({"d": outputs.check.vars.details, "s": (outputs.ai_score.outputs ?? []), "n": inputs.shortlist_size} | jq('.d as $d | .s as $s | .n as $n | [ $d[] | . as $e | (([$s[] | select(.item.value == $e.entry) | .outputs.result][0]) // {}) as $r | $e + {ai: $r, total: (if $r.design then ($r.technological_implementation + $r.design + $r.potential_impact + $r.quality_of_idea) else null end)} ] | sort_by(-(.total // -1)) | [range(0; length) as $i | .[$i] + {rank: ($i + 1)}] | (["rank", "shortlist", "entry", "total", "technological_implementation", "design", "potential_impact", "quality_of_idea", "description", "strengths", "concerns", "failed_rules", "risk_flags", "external_hosts", "run_status", "runnable_tasks", "flowable_tasks", "triggers", "event_triggers", "non_core_plugins", "files"] | @csv), (.[] | [.rank, (if .rank <= $n and .total != null then "yes" else "" end), .entry, .total, .ai.technological_implementation, .ai.design, .ai.potential_impact, .ai.quality_of_idea, .ai.description, .ai.strengths, .ai.concerns, .failed_rules, .risk_flags, .external_hosts, .run_status, .runnable_tasks, .flowable_tasks, .triggers, .event_triggers, .non_core_plugins, (.files | join(" "))] | @csv)')) %}{{ line }}
+      {% for line in ({"rows": outputs.screen_entries.outputs, "n": inputs.shortlist_size} | jq('.n as $n | [.rows[] | .outputs.row | select(.entry != null) | . + {total: (if .ai.design then (.ai.technological_implementation + .ai.design + .ai.potential_impact + .ai.quality_of_idea) else null end)}] | sort_by([(if .rules_passed then 0 else 1 end), -(.total // -1)]) | [range(0; length) as $i | .[$i] + {rank: ($i + 1)}] | (["rank", "shortlist", "entry", "total", "technological_implementation", "design", "potential_impact", "quality_of_idea", "description", "strengths", "concerns", "valid", "validate_error", "failed_rules", "risk_flags", "external_hosts", "run_status", "runnable_tasks", "flowable_tasks", "triggers", "event_triggers", "non_core_plugins"] | @csv), (.[] | [.rank, (if .rank <= $n and .total != null then "yes" else "" end), .entry, .total, .ai.technological_implementation, .ai.design, .ai.potential_impact, .ai.quality_of_idea, .ai.description, .ai.strengths, .ai.concerns, .valid, .validate_error, .rules.failed_rules, .risks.risk_flags, .risks.external_hosts, .run_status, .rules.runnable_tasks, .rules.flowable_tasks, .rules.triggers, .rules.event_triggers, .rules.non_core_plugins] | @csv)')) %}{{ line }}
       {% endfor %}
 
   - id: summary
     type: io.kestra.plugin.core.log.Log
     message: |
-      Entries screened: {{ outputs.check.vars.details | length }}
-      Passed the rules: {{ outputs.check.vars.to_score | length }}
-      Scored by AI: {{ (outputs.ai_score.outputs ?? []) | jq('[.[] | select(.outputs.result.design != null)] | length') | first }}
+      Entries screened: {{ outputs.validate.vars.entries | length }}
+      Passed the rules: {{ outputs.screen_entries.outputs | jq('[.[] | select(.outputs.row.rules_passed == true)] | length') | first }}
+      Scored by AI: {{ outputs.screen_entries.outputs | jq('[.[] | select(.outputs.row.ai.design != null)] | length') | first }}
       Shortlist CSV: {{ outputs.report.uri }}
 
   - id: warn_unscored
     type: io.kestra.plugin.core.flow.If
-    condition: "{{ ((outputs.ai_score.outputs ?? []) | jq('[.[] | select(.outputs.result.design != null)] | length') | first) < (outputs.check.vars.to_score | length) }}"
+    condition: "{{ inputs.score and (outputs.screen_entries.outputs | jq('[.[] | select(.outputs.row.rules_passed == true and .outputs.row.ai.design == null)] | length') | first) > 0 }}"
     then:
       - id: log_unscored
         type: io.kestra.plugin.core.log.Log
         level: WARN
-        message: Some entries passed the rules but have no AI score. Check the GEMINI_API_KEY secret in {{ flow.namespace }} and the ai_score iterations.
+        message: Some entries passed the rules but have no AI score. Check the GEMINI_API_KEY secret in {{ flow.namespace }} and the score task in screen_entry.

@@ -1,0 +1,15 @@
+id: hackathon-sandbox
+displayName: Hackathon sandbox
+description: Blocks code-running plugins in the namespace where screen_entry test-runs hackathon entries.
+enforcement: ACTIVE
+target:
+  namespaces:
+    - hackathon_screening
+rules:
+  - type: io.kestra.plugin.ee.rules.Deny
+    on: PLUGIN
+    where:
+      - field: type
+        operator: REGEX
+        value: 'io\.kestra\.plugin\.(scripts|docker|kubernetes|fs\.ssh|ansible|terraform)\..*|io\.kestra\.plugin\.core\.runner\..*'
+    errorMessage: Hackathon entries can't run code, containers or remote commands during screening.
