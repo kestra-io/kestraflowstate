@@ -254,5 +254,14 @@ tasks:
     message: |
       Entries screened: {{ outputs.check.vars.details | length }}
       Passed the rules: {{ outputs.check.vars.to_score | length }}
-      Scored by AI: {{ (outputs.ai_score.outputs ?? []) | length }}
+      Scored by AI: {{ (outputs.ai_score.outputs ?? []) | jq('[.[] | select(.outputs.result.design != null)] | length') | first }}
       Shortlist CSV: {{ outputs.report.uri }}
+
+  - id: warn_unscored
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ ((outputs.ai_score.outputs ?? []) | jq('[.[] | select(.outputs.result.design != null)] | length') | first) < (outputs.check.vars.to_score | length) }}"
+    then:
+      - id: log_unscored
+        type: io.kestra.plugin.core.log.Log
+        level: WARN
+        message: Some entries passed the rules but have no AI score. Check the GEMINI_API_KEY secret in {{ flow.namespace }} and the ai_score iterations.

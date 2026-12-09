@@ -6,7 +6,7 @@ Please submit your flows into the [`Flow Submissions`](Flow%20Submissions/) fold
 
 The `a_*.yaml` files at the top level are example flows (data, AI and infra tracks), not entries.
 
-> **Not tested yet.** `screen_submissions` and the sync flow's deletion and child-namespace changes haven't run end to end on a Kestra instance. The screening script was only checked on its own against sample entries, and the Gemini scoring step hasn't run at all. Test both before relying on the shortlist.
+> **Gemini scoring not tested yet.** Both flows ran end to end on a local Kestra 2.0 against this repo: sync, deletion-enabled mirror, screening, test run and the CSV report. The AI scoring step has only run without a `GEMINI_API_KEY`, so its prompt and output haven't been checked.
 
 ## Flows in `sync/`
 
