@@ -1,14 +1,16 @@
 # kestraflowstate
 
-Kestra hackathon entries and the flows that sync and screen them.
+This is a repository for collecting workflow submissions for the 2027 Kestra Flow State hackathon on Devpost.
 
-Each entry is a folder under [`flows/`](flows/) holding one or more flows, scored together. A single `.yaml` directly in `flows/` also counts as an entry. [`flows/jaffle_shop/`](flows/jaffle_shop/) is an example: two flows built on the Jaffle Shop dataset.
+Please submit your flows into the [`Flow Submissions`](Flow%20Submissions/) folder. A single `.yaml` is one entry. If your entry has more than one flow, put them in a folder of their own inside `Flow Submissions` and they're scored together.
+
+The `a_*.yaml` files at the top level are example flows (data, AI and infra tracks), not entries.
 
 > **Not tested yet.** `screen_submissions` and the sync flow's deletion and child-namespace changes haven't run end to end on a Kestra instance. The screening script was only checked on its own against sample entries, and the Gemini scoring step hasn't run at all. Test both before relying on the shortlist.
 
 ## Flows in `sync/`
 
-- [`sync_and_run_kestraflowstate`](sync/sync_and_run_kestraflowstate.yaml) mirrors `flows/` into a namespace (`hackathon` by default), one child namespace per entry folder. Flows deleted from GitHub are deleted in Kestra too, and local edits get overwritten. With `run` on, it then runs every flow there. No checks.
+- [`sync_and_run_kestraflowstate`](sync/sync_and_run_kestraflowstate.yaml) mirrors `Flow Submissions/` into a namespace (`hackathon` by default), one child namespace per entry folder. Flows deleted from GitHub are deleted in Kestra too, and local edits get overwritten. With `run` on, it then runs every flow there. No checks.
 - [`screen_submissions`](sync/screen_submissions.yaml) narrows the entries down to a shortlist for the judges, and writes a ranked CSV with one row per entry.
 
 ### How screening works
@@ -46,9 +48,10 @@ The judges look at the shortlist and run those entries themselves.
 - Install the plugins:
   - `git`, needed by both flows,
   - `script-shell` and `ai`, needed by the screening flow,
-  - whatever plugins the entries use (the example needs `jdbc-duckdb`, `serdes` and `ai`). Entries that use a plugin the instance doesn't have fail validation.
+  - whatever plugins the entries use (the jaffle examples need `jdbc-duckdb`, `serdes` and `ai`). Entries that use a plugin the instance doesn't have fail validation.
 - Set `kestra_url` in the sync flow so the Kestra worker can reach the webserver.
 - For the screening flow:
   - mount the Docker socket into Kestra,
   - set `kestra_url_from_docker` so a sibling container can reach the webserver (for example `host.docker.internal` plus the published port).
 - Synced flows keep their triggers in the mirror namespace, so scheduled entries will run there on their own schedule.
+- Single-file entries all sync into the same mirror namespace, so two entries with the same flow `id` overwrite each other there. Screening deploys each entry to its own namespace, so it isn't affected.

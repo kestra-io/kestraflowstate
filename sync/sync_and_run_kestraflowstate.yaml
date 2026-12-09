@@ -1,10 +1,10 @@
 id: sync_and_run_kestraflowstate
 namespace: kestra.devrel
-description: Mirrors flows/ from kestraflowstate into a namespace (one child namespace per entry folder, deletions included) and optionally runs every flow there. See the repo README for setup.
+description: Mirrors Flow Submissions/ from kestraflowstate into a namespace (one child namespace per entry folder, deletions included) and optionally runs every flow there. See the repo README for setup.
 
 variables:
   repo_url: https://github.com/kestra-io/kestraflowstate
-  git_directory: flows
+  git_directory: Flow Submissions
   kestra_url: http://localhost:8080
   tenant: main
 

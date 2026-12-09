@@ -1,10 +1,10 @@
 id: screen_submissions
 namespace: kestra.devrel
-description: Screens every hackathon entry in flows/ (valid YAML, rules, risk flags, a test run), scores the entries that pass with AI and writes a ranked CSV shortlist for the judges. See the repo README.
+description: Screens every hackathon entry in Flow Submissions/ (valid YAML, rules, risk flags, a test run), scores the entries that pass with AI and writes a ranked CSV shortlist for the judges. See the repo README.
 
 variables:
   repo_url: https://github.com/kestra-io/kestraflowstate
-  git_directory: flows
+  git_directory: Flow Submissions
   kestra_url_from_docker: http://host.docker.internal:8080
   tenant: main
   kestractl_version: 3.12.2
@@ -68,6 +68,9 @@ tasks:
         commands:
           - |
             set -eu
+            # split on newlines only: the submissions folder has a space in its name
+            IFS='
+            '
             apk add -q --no-cache yq-go
             case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
             wget -qO /usr/local/bin/kestractl \
@@ -116,7 +119,7 @@ tasks:
                 echo "$J" | yq -p=json '.. | select(tag == "!!map" and has("type")) | select(.type | test("core\.flow\.(Subflow|ForEachItem)")) | (.namespace // "")' \
                   | lines | grep -vqE '^\{\{ *flow\.namespace *\}\}$' && flag "calls a flow in another namespace"
                 for u in $(echo "$J" | grep -oE "https?://[^\"' )>,]+" | sort -u); do
-                  ok=0; for p in $ALLOWED_URLS; do case "$u" in "$p"*) ok=1 ;; esac; done
+                  ok=0; for p in $(echo "$ALLOWED_URLS" | tr ' ' '\n'); do case "$u" in "$p"*) ok=1 ;; esac; done
                   [ "$ok" = 1 ] || HOSTS="$HOSTS $(echo "$u" | cut -d/ -f3)"
                 done
               done
@@ -124,7 +127,7 @@ tasks:
               [ -n "$HOSTS" ] && [ "$SKIP_EXTERNAL" = true ] && flag "external hosts ($HOSTS)"
             
               TASKS=$(echo "$TASKS" | lines); TRIGGERS=$(echo "$TRIGGERS" | lines)
-              RUNNABLE=$(echo "$TASKS" | grep -vc '\.core\.flow\.' || true)
+              RUNNABLE=$(echo "$TASKS" | lines | grep -vc '\.core\.flow\.' || true)
               FLOWABLE=$(echo "$TASKS" | grep -E "$FLOWABLE_RE" | sed 's/.*\.//' | sort -u | tr '\n' ' ' | sed 's/ $//')
               NTRIG=$(echo "$TRIGGERS" | lines | wc -l | tr -d ' ')
               EVENT=$(echo "$TRIGGERS" | grep -vE '\.core\.trigger\.Schedule' | lines | sed 's/.*\.//' | sort -u | tr '\n' ' ' | sed 's/ $//')
