@@ -1,19 +1,18 @@
 id: jaffle_shop_insights_kestra_hackathon_ai
 namespace: kestra.devrel
 
-
 description: |
   Kestra hackathon starter flow (AI track): Jaffle Shop AI briefing.
 
   The flow crunches the latest Jaffle Shop sales with DuckDB, then asks an AI model
-  (Google Gemini) to act as a business anadlyst. The model returns:
+  (Google Gemini) to act as a business analyst. The model returns:
     - a written briefing for the store managers, in the language you choose,
     - a structured verdict: which store needs attention and how urgent it is.
   Kestra then uses that verdict to decide what to do next (a raised alert or a routine log).
 
   ONE-TIME SETUP (about 2 minutes, free):
     1. Get a free Gemini API key at https://aistudio.google.com/apikey
-    2. In Kestra, open Namespaces > yourNamespce.Name > KV Store > Create
+    2. In Kestra, open Namespaces > <your namespace> > KV Store > Create
        Key: GEMINI_API_KEY    Type: STRING    Value: <your key>
     3. Click Execute.
 
