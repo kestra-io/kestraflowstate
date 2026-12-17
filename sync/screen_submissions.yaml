@@ -26,7 +26,7 @@ inputs:
 
   - id: score
     type: BOOL
-    displayName: Score entries that pass the rules with AI (needs a GEMINI_API_KEY secret)
+    displayName: Score entries that pass the rules with AI (needs a GCP_SERVICE_ACCOUNT_JSON secret with Vertex AI access)
     defaults: true
 
   - id: shortlist_size
@@ -155,7 +155,7 @@ tasks:
       - id: log_unscored
         type: io.kestra.plugin.core.log.Log
         level: WARN
-        message: Some entries passed the rules but have no AI score. Check the GEMINI_API_KEY secret in {{ flow.namespace }} and the score task in screen_entry.
+        message: Some entries passed the rules but have no AI score. Check the GCP_SERVICE_ACCOUNT_JSON secret (and its Vertex AI access) in {{ flow.namespace }} and the score task in screen_entry.
 
 outputs:
   - id: shortlist

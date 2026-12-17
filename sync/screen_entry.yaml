@@ -11,6 +11,7 @@ variables:
   allowed_url_prefixes:
     - https://huggingface.co/datasets/annageller/kestra/
   gemini_model: gemini-2.5-flash
+  vertex_location: global
   judging_criteria: |
     Technological Implementation: How thoroughly and skillfully does the project use Kestra? Does the code reflect genuine effort and a working, non-trivial implementation?
     Design: Does the project deliver a complete, coherent product experience, not just a technical proof of concept?
@@ -189,8 +190,9 @@ tasks:
         type: io.kestra.plugin.ai.completion.ChatCompletion
         allowFailure: true
         provider:
-          type: io.kestra.plugin.ai.provider.GoogleGemini
-          apiKey: "{{ secret('GEMINI_API_KEY') }}"
+          type: io.kestra.plugin.ai.provider.GoogleVertexAI
+          serviceAccount: "{{ secret('GCP_SERVICE_ACCOUNT_JSON') }}"
+          location: "{{ vars.vertex_location }}"
           modelName: "{{ vars.gemini_model }}"
         configuration:
           temperature: 0.2

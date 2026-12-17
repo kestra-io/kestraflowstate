@@ -6,7 +6,7 @@ Please submit your flows into the [`Flow Submissions`](Flow%20Submissions/) fold
 
 The `a_*.yaml` files at the top level are example flows (data, AI and infra tracks), not entries.
 
-> **Gemini scoring not tested yet.** The flows ran end to end on a local Kestra 2.0 EE against a sample repo of 8 entries (valid, invalid, weak, risky, external, multi-flow): sync with deletion, screening, test runs, the sandbox policy, and both shortlist outputs. Ranking was also checked with stubbed AI scores. The AI scoring step has only run with `score` off or without a `GEMINI_API_KEY`, so its prompt and output haven't been checked.
+> **AI scoring not tested yet.** The flows ran end to end on a local Kestra 2.0 EE against a sample repo of 8 entries (valid, invalid, weak, risky, external, multi-flow): sync with deletion, screening, test runs, the sandbox policy, and both shortlist outputs. Ranking was also checked with stubbed AI scores. The AI scoring step (Gemini on Vertex AI) has only run with `score` off, so its prompt and output haven't been checked.
 
 ## Flows in `sync/`
 
@@ -32,7 +32,7 @@ The `a_*.yaml` files at the top level are example flows (data, AI and infra trac
      - Subflows calling another namespace,
      - with `skip_external` on, any host outside `allowed_url_prefixes`.
 2. **Test run,** if `run` is on and the entry is valid, passes the rules and has no flags. It's deployed to `hackathon_screening.<entry>` with triggers disabled, then each flow runs once with its input defaults and gets `run_timeout_seconds` to finish. The sandbox policy is a second line of defence here: if the risk check misses a code-running plugin, Kestra rejects the deploy and the entry's row says "deploy blocked".
-3. **AI score,** if `score` is on and the entry passes the rules. Gemini scores it 1 to 10 on each judging criterion and writes a short description, a strength and a concern.
+3. **AI score,** if `score` is on and the entry passes the rules. Gemini on Vertex AI scores it 1 to 10 on each judging criterion and writes a short description, a strength and a concern.
 
 Each `screen_entry` execution returns its result as a `row` output. `screen_submissions` ranks the rows by total score once, marks the top `shortlist_size` (20 by default) with `shortlist: true`, and returns them as both outputs. Entries that failed validation or the rules sit at the bottom with the reason.
 
@@ -48,7 +48,7 @@ The judges look at the shortlist and run those entries themselves.
 - Create the sandbox policy: `kestractl policies create -f sync/hackathon_sandbox_policy.yaml`.
 - Add these secrets there:
   - `KESTRA_API_TOKEN`, an API token the flows use to call Kestra,
-  - `GEMINI_API_KEY`, only if you run screening with `score` on.
+  - `GCP_SERVICE_ACCOUNT_JSON`, only if you run screening with `score` on: a service account JSON key for a Google Cloud project with the Vertex AI API enabled and the Vertex AI User role. The project comes from the key; change `vertex_location` in `screen_entry` if `global` doesn't suit.
 - Install the plugins:
   - `git`, needed by both flows,
   - `script-shell` and `ai`, needed by the screening flow,
