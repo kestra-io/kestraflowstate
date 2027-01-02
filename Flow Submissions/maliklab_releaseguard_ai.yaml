@@ -1,0 +1,212 @@
+id: maliklab_releaseguard_ai_flowstate
+namespace: maliklab.releaseguard
+
+description: |
+  ReleaseGuard AI — Standalone Kestra Flow State 2027 Submission Flow.
+  Published under Apache License 2.0 by MALIK LAB TECHNOLOGIES PRIVATE LIMITED.
+
+  Tracks:
+    - AI Workflows · Company Dataset Prize (Malik Lab Release & QA Telemetry Dataset, zero PII)
+    - Weaviate Partner Prize (Multi-collection BatchCreate + Filtered Query + RAG grounding)
+
+  Requirements Satisfied in One Standalone Flow:
+    - 10 runnable tasks
+    - Flowable tasks: Parallel, ForEach, If, Pause (Human-in-the-Loop)
+    - Triggers: Webhook (event-based CI trigger) + Schedule (nightly scan)
+    - Non-core plugins: plugin-weaviate, plugin-jdbc-duckdb, plugin-scripts-python, plugin-ai
+
+labels:
+  event: kestra-flow-state-2027
+  track: ai-workflows
+  dataset: company-malik-lab-technologies
+  partner: weaviate
+
+inputs:
+  - id: weaviate_url
+    type: STRING
+    displayName: Weaviate URL
+    defaults: http://weaviate:8080
+
+  - id: telemetry_url
+    type: STRING
+    displayName: Malik Lab Telemetry JSON URL
+    defaults: https://raw.githubusercontent.com/malikdevhunk/releaseguard-ai-kestra/main/data/malik-lab-release-telemetry.json
+
+  - id: rules_url
+    type: STRING
+    displayName: Store Policy Rules JSON URL
+    defaults: https://raw.githubusercontent.com/malikdevhunk/releaseguard-ai-kestra/main/data/store-policy-rules.json
+
+  - id: enable_human_gate
+    type: BOOL
+    displayName: Enable Human-in-the-Loop Pause Gate for BLOCKED builds
+    defaults: false
+
+tasks:
+  - id: download_company_datasets
+    type: io.kestra.plugin.core.flow.Parallel
+    tasks:
+      - id: fetch_telemetry
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ inputs.telemetry_url }}"
+
+      - id: fetch_policy_rules
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ inputs.rules_url }}"
+
+  - id: duckdb_fleet_health
+    type: io.kestra.plugin.jdbc.duckdb.Query
+    inputFiles:
+      telemetry.json: "{{ outputs.fetch_telemetry.uri }}"
+    sql: |
+      WITH raw AS (
+        SELECT UNNEST(releases) AS r
+        FROM read_json_auto('{{ workingDir }}/telemetry.json')
+      )
+      SELECT
+        COUNT(*) AS total_builds,
+        ROUND(AVG(r.crash_free_sessions_pct), 2) AS avg_crash_free_pct,
+        SUM(CASE WHEN r.crash_free_sessions_pct < 98.91 OR (r.platform = 'android' AND r.target_sdk < 35) OR (r.platform = 'ios' AND NOT r.privacy_manifest_present) THEN 1 ELSE 0 END) AS blocked_builds
+      FROM raw;
+    fetchType: FETCH_ONE
+
+  - id: score_and_prepare_weaviate
+    type: io.kestra.plugin.scripts.python.Script
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+    containerImage: python:3.13-slim
+    inputFiles:
+      telemetry.json: "{{ outputs.fetch_telemetry.uri }}"
+      rules.json: "{{ outputs.fetch_policy_rules.uri }}"
+    outputFiles:
+      - audits.jsonl
+      - rules.jsonl
+    script: |
+      import json
+      from kestra import Kestra
+
+      with open("telemetry.json") as f:
+          releases = json.load(f)["releases"]
+      with open("rules.json") as f:
+          rules = json.load(f)
+
+      audits = []
+      for r in releases:
+          issues = []
+          if r["platform"] == "android" and r["target_sdk"] < 35:
+              issues.append("GP-SDK-35: target_sdk < 35")
+          if r["platform"] == "android" and r["anr_rate_pct"] > 0.47:
+              issues.append(f"GP-ANR-047: ANR {r['anr_rate_pct']}% > 0.47%")
+          if r["crash_free_sessions_pct"] < 98.91:
+              issues.append(f"GP-CRASH-109: Crash-free {r['crash_free_sessions_pct']}% < 98.91%")
+          if r["platform"] == "ios" and not r.get("privacy_manifest_present", False):
+              issues.append("AP-PRIV-MANIFEST: Missing PrivacyInfo.xcprivacy")
+          verdict = "BLOCK" if issues else "PASS"
+          audits.append({
+              "release_id": r["release_id"],
+              "app_name": r["app_name"],
+              "platform": r["platform"],
+              "version": r["version"],
+              "verdict": verdict,
+              "issue_count": len(issues),
+              "issues_summary": "; ".join(issues) if issues else "Clean"
+          })
+
+      with open("audits.jsonl", "w") as out:
+          for a in audits:
+              out.write(json.dumps(a) + "\n")
+      with open("rules.jsonl", "w") as out:
+          for rule in rules:
+              out.write(json.dumps(rule) + "\n")
+
+      Kestra.outputs({"audits": audits, "blocked_ids": [a["release_id"] for a in audits if a["verdict"] == "BLOCK"]})
+
+  - id: weaviate_sync_and_verify
+    type: io.kestra.plugin.core.flow.Parallel
+    tasks:
+      - id: ingest_rules_weaviate
+        type: io.kestra.plugin.weaviate.BatchCreate
+        url: "{{ inputs.weaviate_url }}"
+        className: ReleasePolicyRule
+        objects: "{{ outputs.score_and_prepare_weaviate.outputFiles['rules.jsonl'] }}"
+        mode: FIXED_SIZE
+        batchSize: 50
+        failOnError: false
+
+      - id: ingest_audits_weaviate
+        type: io.kestra.plugin.weaviate.BatchCreate
+        url: "{{ inputs.weaviate_url }}"
+        className: BuildTelemetryAudit
+        objects: "{{ outputs.score_and_prepare_weaviate.outputFiles['audits.jsonl'] }}"
+        mode: FIXED_SIZE
+        batchSize: 50
+        failOnError: false
+
+  - id: query_blocked_audits_weaviate
+    type: io.kestra.plugin.weaviate.Query
+    url: "{{ inputs.weaviate_url }}"
+    className: BuildTelemetryAudit
+    fetchType: FETCH
+    limit: 10
+    returnProperties:
+      - release_id
+      - app_name
+      - platform
+      - verdict
+      - issues_summary
+    filters:
+      - property: verdict
+        operator: EQUAL
+        value: BLOCK
+
+  - id: log_each_blocked_release
+    type: io.kestra.plugin.core.flow.ForEach
+    values: "{{ outputs.score_and_prepare_weaviate.vars.blocked_ids }}"
+    tasks:
+      - id: emit_block_alert
+        type: io.kestra.plugin.core.log.Log
+        level: WARN
+        message: "ReleaseGuard AI BLOCKED release {{ taskrun.value }} — store compliance or Android Vitals violation detected."
+
+  - id: ai_executive_briefing
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ kv('GEMINI_API_KEY', errorOnMissing=false) != null }}"
+    then:
+      - id: generate_ai_release_briefing
+        type: io.kestra.plugin.ai.agent.AIAgent
+        provider:
+          type: io.kestra.plugin.ai.provider.GoogleGemini
+          apiKey: "{{ kv('GEMINI_API_KEY') }}"
+          modelName: gemini-2.5-flash
+        systemMessage: "You are ReleaseGuard AI. Produce a crisp release readiness executive brief grounded in the Kestra + Weaviate audit results."
+        prompt: |
+          Fleet KPIs: {{ outputs.duckdb_fleet_health.row }}
+          Blocked Audits from Weaviate: {{ outputs.query_blocked_audits_weaviate.rows }}
+          Provide prioritized hotfix actions before Play Store / App Store submission.
+    else:
+      - id: deterministic_briefing_log
+        type: io.kestra.plugin.core.log.Log
+        message: "ReleaseGuard AI completed fleet scan: {{ outputs.duckdb_fleet_health.row.total_builds }} builds audited, {{ outputs.duckdb_fleet_health.row.blocked_builds }} blocked. Add GEMINI_API_KEY to KV Store for LLM executive synthesis."
+
+  - id: optional_hitl_gate
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ inputs.enable_human_gate and outputs.duckdb_fleet_health.row.blocked_builds > 0 }}"
+    then:
+      - id: pause_for_signoff
+        type: io.kestra.plugin.core.flow.Pause
+        onResume:
+          - id: decision
+            type: SELECT
+            values:
+              - BLOCK_AND_NOTIFY_TEAM
+              - PROMOTE_CLEAN_BUILDS_ONLY
+            defaults: BLOCK_AND_NOTIFY_TEAM
+
+triggers:
+  - id: webhook_ci_release
+    type: io.kestra.plugin.core.trigger.Webhook
+    key: "releaseguard-flowstate-webhook"
+
+  - id: schedule_nightly_audit
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 6 * * *"
