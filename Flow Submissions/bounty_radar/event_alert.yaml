@@ -1,0 +1,85 @@
+id: event_alert
+namespace: radar.bounty
+
+description: |
+  Bounty Radar alerts: runs by itself every time a radar flow succeeds (Flow trigger),
+  takes its ranked events and announces each one that scores at least `min_score`.
+
+  By default it only writes to the execution log. Set `notify` to true and add the secrets
+  TELEGRAM_TOKEN and TELEGRAM_CHAT_ID to send each event to a Telegram chat as well.
+
+labels:
+  event: hackathon
+  dataset: personal
+
+inputs:
+  - id: events_file
+    type: FILE
+    displayName: Ranked events (CSV from snapshot_replay)
+  - id: min_score
+    type: INT
+    displayName: Announce events scoring at least
+    defaults: 50
+    min: 0
+  - id: notify
+    type: BOOL
+    displayName: Also send to Telegram
+    defaults: false
+
+tasks:
+  - id: select
+    type: io.kestra.plugin.jdbc.duckdb.Query
+    description: Keep the events worth announcing, best first.
+    inputFiles:
+      events.csv: "{{ inputs.events_file }}"
+    sql: |
+      SELECT rank, event, slug, detail, score, reason
+      FROM read_csv('events.csv', header = true, all_varchar = true)
+      WHERE CAST(score AS INTEGER) >= {{ inputs.min_score }}
+      ORDER BY CAST(rank AS INTEGER);
+    fetchType: FETCH
+
+  - id: any_event
+    type: io.kestra.plugin.core.flow.If
+    description: Skip the announcements when nothing reaches min_score.
+    condition: "{{ outputs.select.size > 0 }}"
+    then:
+      - id: announce
+        type: io.kestra.plugin.core.flow.Loop
+        description: One announcement per event, four at a time.
+        values: "{{ outputs.select.rows | toJson }}"
+        concurrencyLimit: 4
+        tasks:
+          - id: log_event
+            type: io.kestra.plugin.core.log.Log
+            description: Write the event to the execution log.
+            message: "#{{ fromJson(item.value).rank }} [{{ fromJson(item.value).score }}] {{ fromJson(item.value).slug }} ({{ fromJson(item.value).event }}): {{ fromJson(item.value).detail }} | {{ fromJson(item.value).reason }}"
+          - id: maybe_telegram
+            type: io.kestra.plugin.core.flow.If
+            description: Send to Telegram only when notify is on.
+            condition: "{{ inputs.notify }}"
+            then:
+              - id: telegram
+                type: io.kestra.plugin.telegram.TelegramSend
+                description: Send the event to the configured chat.
+                token: "{{ secret('TELEGRAM_TOKEN') }}"
+                channel: "{{ secret('TELEGRAM_CHAT_ID') }}"
+                payload: "Bounty Radar #{{ fromJson(item.value).rank }} [{{ fromJson(item.value).score }}] {{ fromJson(item.value).slug }}: {{ fromJson(item.value).detail }}"
+    else:
+      - id: quiet
+        type: io.kestra.plugin.core.log.Log
+        description: Nothing to announce.
+        message: "No event reaches {{ inputs.min_score }} points."
+
+triggers:
+  - id: after_radar
+    type: io.kestra.plugin.core.trigger.Flow
+    description: Start after any radar flow succeeds and pass on its ranked events.
+    inputs:
+      events_file: "{{ trigger.outputs.ranked_events }}"
+    mode: ANY
+    dependsOn:
+      - flowId: snapshot_replay
+        states: [SUCCESS]
+      - flowId: live_watch
+        states: [SUCCESS]
