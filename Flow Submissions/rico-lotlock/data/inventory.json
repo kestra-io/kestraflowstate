@@ -1,0 +1,338 @@
+[
+  {
+    "record_id": "INV-001",
+    "lot_id": "ING-PEANUT-A",
+    "location": "Central warehouse",
+    "on_hand": 14,
+    "shipped": 0,
+    "unit_cost_cents": 350
+  },
+  {
+    "record_id": "INV-002",
+    "lot_id": "ING-PEANUT-B",
+    "location": "Central warehouse",
+    "on_hand": 37,
+    "shipped": 0,
+    "unit_cost_cents": 350
+  },
+  {
+    "record_id": "INV-003",
+    "lot_id": "ING-OAT-A",
+    "location": "Central warehouse",
+    "on_hand": 13,
+    "shipped": 0,
+    "unit_cost_cents": 350
+  },
+  {
+    "record_id": "INV-004",
+    "lot_id": "ING-OAT-B",
+    "location": "Central warehouse",
+    "on_hand": 8,
+    "shipped": 0,
+    "unit_cost_cents": 350
+  },
+  {
+    "record_id": "INV-005",
+    "lot_id": "ING-APPLE-A",
+    "location": "Central warehouse",
+    "on_hand": 49,
+    "shipped": 0,
+    "unit_cost_cents": 350
+  },
+  {
+    "record_id": "INV-006",
+    "lot_id": "ING-APPLE-B",
+    "location": "Central warehouse",
+    "on_hand": 28,
+    "shipped": 0,
+    "unit_cost_cents": 350
+  },
+  {
+    "record_id": "INV-007",
+    "lot_id": "MID-FILL-A",
+    "location": "Central warehouse",
+    "on_hand": 58,
+    "shipped": 0,
+    "unit_cost_cents": 500
+  },
+  {
+    "record_id": "INV-008",
+    "lot_id": "MID-FRUIT-A",
+    "location": "Central warehouse",
+    "on_hand": 33,
+    "shipped": 0,
+    "unit_cost_cents": 500
+  },
+  {
+    "record_id": "INV-009",
+    "lot_id": "FIN-BAR-A",
+    "location": "Central warehouse",
+    "on_hand": 48,
+    "shipped": 25,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-010",
+    "lot_id": "FIN-BAR-A",
+    "location": "North pantry",
+    "on_hand": 19,
+    "shipped": 12,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-011",
+    "lot_id": "FIN-BAR-A",
+    "location": "East market",
+    "on_hand": 19,
+    "shipped": 11,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-012",
+    "lot_id": "FIN-BAR-A",
+    "location": "South pantry",
+    "on_hand": 46,
+    "shipped": 5,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-013",
+    "lot_id": "FIN-CRISP-A",
+    "location": "Central warehouse",
+    "on_hand": 25,
+    "shipped": 9,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-014",
+    "lot_id": "FIN-CRISP-A",
+    "location": "North pantry",
+    "on_hand": 51,
+    "shipped": 19,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-015",
+    "lot_id": "FIN-CRISP-A",
+    "location": "East market",
+    "on_hand": 12,
+    "shipped": 20,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-016",
+    "lot_id": "FIN-CRISP-A",
+    "location": "South pantry",
+    "on_hand": 50,
+    "shipped": 10,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-017",
+    "lot_id": "FIN-BITES-A",
+    "location": "Central warehouse",
+    "on_hand": 27,
+    "shipped": 2,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-018",
+    "lot_id": "FIN-BITES-A",
+    "location": "North pantry",
+    "on_hand": 24,
+    "shipped": 24,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-019",
+    "lot_id": "FIN-BITES-A",
+    "location": "East market",
+    "on_hand": 60,
+    "shipped": 20,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-020",
+    "lot_id": "FIN-BITES-A",
+    "location": "South pantry",
+    "on_hand": 24,
+    "shipped": 13,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-021",
+    "lot_id": "FIN-BOX-A",
+    "location": "Central warehouse",
+    "on_hand": 40,
+    "shipped": 7,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-022",
+    "lot_id": "FIN-BOX-A",
+    "location": "North pantry",
+    "on_hand": 18,
+    "shipped": 23,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-023",
+    "lot_id": "FIN-BOX-A",
+    "location": "East market",
+    "on_hand": 29,
+    "shipped": 11,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-024",
+    "lot_id": "FIN-BOX-A",
+    "location": "South pantry",
+    "on_hand": 22,
+    "shipped": 12,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-025",
+    "lot_id": "MID-FILL-B",
+    "location": "Central warehouse",
+    "on_hand": 37,
+    "shipped": 0,
+    "unit_cost_cents": 500
+  },
+  {
+    "record_id": "INV-026",
+    "lot_id": "MID-FRUIT-B",
+    "location": "Central warehouse",
+    "on_hand": 32,
+    "shipped": 0,
+    "unit_cost_cents": 500
+  },
+  {
+    "record_id": "INV-027",
+    "lot_id": "FIN-BAR-B",
+    "location": "Central warehouse",
+    "on_hand": 18,
+    "shipped": 25,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-028",
+    "lot_id": "FIN-BAR-B",
+    "location": "North pantry",
+    "on_hand": 37,
+    "shipped": 11,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-029",
+    "lot_id": "FIN-BAR-B",
+    "location": "East market",
+    "on_hand": 55,
+    "shipped": 25,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-030",
+    "lot_id": "FIN-BAR-B",
+    "location": "South pantry",
+    "on_hand": 28,
+    "shipped": 19,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-031",
+    "lot_id": "FIN-CRISP-B",
+    "location": "Central warehouse",
+    "on_hand": 15,
+    "shipped": 24,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-032",
+    "lot_id": "FIN-CRISP-B",
+    "location": "North pantry",
+    "on_hand": 20,
+    "shipped": 24,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-033",
+    "lot_id": "FIN-CRISP-B",
+    "location": "East market",
+    "on_hand": 11,
+    "shipped": 10,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-034",
+    "lot_id": "FIN-CRISP-B",
+    "location": "South pantry",
+    "on_hand": 38,
+    "shipped": 8,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-035",
+    "lot_id": "FIN-BITES-B",
+    "location": "Central warehouse",
+    "on_hand": 41,
+    "shipped": 3,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-036",
+    "lot_id": "FIN-BITES-B",
+    "location": "North pantry",
+    "on_hand": 25,
+    "shipped": 24,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-037",
+    "lot_id": "FIN-BITES-B",
+    "location": "East market",
+    "on_hand": 34,
+    "shipped": 12,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-038",
+    "lot_id": "FIN-BITES-B",
+    "location": "South pantry",
+    "on_hand": 44,
+    "shipped": 2,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-039",
+    "lot_id": "FIN-BOX-B",
+    "location": "Central warehouse",
+    "on_hand": 56,
+    "shipped": 5,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-040",
+    "lot_id": "FIN-BOX-B",
+    "location": "North pantry",
+    "on_hand": 25,
+    "shipped": 18,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-041",
+    "lot_id": "FIN-BOX-B",
+    "location": "East market",
+    "on_hand": 12,
+    "shipped": 2,
+    "unit_cost_cents": 800
+  },
+  {
+    "record_id": "INV-042",
+    "lot_id": "FIN-BOX-B",
+    "location": "South pantry",
+    "on_hand": 59,
+    "shipped": 20,
+    "unit_cost_cents": 800
+  }
+]

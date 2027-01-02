@@ -1,0 +1,77 @@
+id: lotlock_audit
+namespace: ricoventures.lotlock
+description: React to completed recall executions and keep a per-execution audit record in the Kestra KV store. Default manual runs write a demonstration
+  record.
+labels:
+  event: hackathon
+  project: lotlock
+  track: data-pipelines
+  dataset: personal
+inputs:
+- id: source_execution
+  type: STRING
+  defaults: manual-demo
+  description: Recall execution being audited.
+- id: status
+  type: STRING
+  defaults: PREVIEW
+  description: Result of the recall execution.
+- id: issues
+  type: STRING
+  defaults: none
+  description: Validation issues, if any.
+outputs:
+- id: next_action
+  type: STRING
+  value: '{{ outputs.classify.outputs[0].row.next_action }}'
+  required: true
+triggers:
+- id: recall_completed
+  type: io.kestra.plugin.core.trigger.Flow
+  dependsOn:
+  - namespace: ricoventures.lotlock
+    flowId: lotlock_recall
+    states:
+    - SUCCESS
+    - FAILED
+tasks:
+- id: audit_json
+  type: io.kestra.plugin.core.storage.Write
+  extension: .json
+  content: '{{ ''['' ~ ({"execution_id": (trigger.executionId ?? inputs.source_execution), "status": (trigger.outputs.status ?? (trigger.state
+    ?? inputs.status)), "issues": (trigger.outputs.issues ?? inputs.issues)} | toJson) ~ '']'' }}'
+- id: classify
+  type: io.kestra.plugin.jdbc.duckdb.Queries
+  sql: |
+    SELECT execution_id,status,issues,
+     CASE WHEN status='QUARANTINED' OR status='FAILED' THEN 'Review the source data and resend the recall notice.'
+          WHEN status='HELD' THEN 'Send location removal lists to stock handlers.'
+          ELSE 'No further action.' END AS next_action
+     FROM read_json('audit.json',format='array',columns={execution_id:'VARCHAR',status:'VARCHAR',issues:'VARCHAR'});
+  fetchType: FETCH_ONE
+  outputDbFile: false
+  retry:
+    type: constant
+    interval: PT2S
+    maxAttempts: 2
+  inputFiles:
+    audit.json: '{{ outputs.audit_json.uri }}'
+- id: save_audit
+  type: io.kestra.plugin.core.kv.Set
+  key: lotlock_audit_{{ outputs.classify.outputs[0].row.execution_id }}
+  kvType: JSON
+  value: '{{ outputs.classify.outputs[0].row | toJson }}'
+  ttl: P30D
+- id: audit_saved
+  type: io.kestra.plugin.core.log.Log
+  level: INFO
+  message: 'Audit {{ inputs.source_execution }}: {{ outputs.classify.outputs[0].row.next_action }}'
+errors:
+- id: audit_error
+  type: io.kestra.plugin.core.log.Log
+  level: ERROR
+  message: LotLock flow {{ flow.id }} failed in execution {{ execution.id }}. Check the failed task before retrying.
+- id: audit_failure_record
+  type: io.kestra.plugin.core.storage.Write
+  extension: .json
+  content: '{{ {"flow": flow.id, "execution": execution.id, "status": "FAILED"} | toJson }}'

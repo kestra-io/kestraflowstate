@@ -1,0 +1,110 @@
+id: lotlock_reconcile
+namespace: ricoventures.lotlock
+description: Record the cumulative number of recalled units recovered or documented as destroyed. Close a recall only when every held and shipped
+  unit is accounted for. The default preview changes nothing.
+labels:
+  event: hackathon
+  project: lotlock
+  track: data-pipelines
+  dataset: personal
+inputs:
+- id: mode
+  type: SELECT
+  defaults: preview
+  description: preview makes no changes; record saves the cumulative recovery count.
+  values:
+  - preview
+  - record
+- id: incident_id
+  type: STRING
+  defaults: REC-2027-001
+  description: Recall to reconcile.
+- id: recovered_units
+  type: INT
+  defaults: 0
+  description: Cumulative recovered or documented destroyed units.
+  min: 0
+concurrency:
+  limit: 1
+  behavior: QUEUE
+  queueLimit: 100
+outputs:
+- id: result
+  type: STRING
+  value: '{{ outputs.check_recovery.outputs[0].row.result }}'
+  required: true
+tasks:
+- id: load
+  type: io.kestra.plugin.core.flow.Parallel
+  tasks:
+  - id: ledger
+    type: io.kestra.plugin.core.storage.Write
+    extension: .json
+    content: '{{ (kv(''lotlock_ledger'', errorOnMissing=false) ?? []) | toJson }}'
+  - id: request
+    type: io.kestra.plugin.core.storage.Write
+    extension: .json
+    content: '[{{ {''mode'': inputs.mode, ''incident_id'': inputs.incident_id, ''recovered_units'': inputs.recovered_units} | toJson }}]'
+- id: check_recovery
+  type: io.kestra.plugin.jdbc.duckdb.Queries
+  sql: |2
+
+    CREATE TABLE ledger AS SELECT * FROM read_json('ledger.json', format='array', columns={incident_id:'VARCHAR', lot_id:'VARCHAR', severity:'VARCHAR', reason:'VARCHAR', status:'VARCHAR', held_units:'BIGINT', shipped_units:'BIGINT', recovered_units:'BIGINT', affected_lots:'VARCHAR[]', execution_id:'VARCHAR'});
+    CREATE TABLE request AS SELECT * FROM read_json('request.json', format='array', columns={mode:'VARCHAR', incident_id:'VARCHAR', recovered_units:'INTEGER'});
+    CREATE TABLE result AS
+    SELECT r.*,
+     CASE
+      WHEN r.mode='preview' THEN 'PREVIEW'
+      WHEN NOT EXISTS (SELECT 1 FROM ledger l WHERE l.incident_id=r.incident_id) THEN 'NOT_FOUND'
+      WHEN r.recovered_units < 0 OR r.recovered_units > (SELECT held_units+shipped_units FROM ledger l WHERE l.incident_id=r.incident_id) THEN 'INVALID_COUNT'
+      WHEN EXISTS (SELECT 1 FROM ledger l WHERE l.incident_id=r.incident_id AND (l.status='CLOSED' OR r.recovered_units<l.recovered_units)) THEN
+           CASE WHEN EXISTS (SELECT 1 FROM ledger l WHERE l.incident_id=r.incident_id AND r.recovered_units=l.recovered_units) THEN 'UNCHANGED' ELSE 'REJECTED_COUNT' END
+      WHEN r.recovered_units = (SELECT held_units+shipped_units FROM ledger l WHERE l.incident_id=r.incident_id) THEN 'CLOSED'
+      ELSE 'UPDATED'
+     END AS result
+    FROM request r;
+    SELECT (SELECT result FROM result) AS result,
+     coalesce((SELECT to_json(list(p ORDER BY p.incident_id))::VARCHAR FROM (
+       SELECT l.incident_id,l.lot_id,l.severity,l.reason,
+         CASE WHEN l.incident_id=r.incident_id AND r.result='CLOSED' THEN 'CLOSED' ELSE l.status END AS status,
+         l.held_units,l.shipped_units,
+         CASE WHEN l.incident_id=r.incident_id AND r.result IN ('CLOSED','UPDATED') THEN r.recovered_units::BIGINT ELSE l.recovered_units END AS recovered_units,
+         l.affected_lots,l.execution_id
+       FROM ledger l, result r
+     ) p),'[]') AS ledger_json;
+  fetchType: FETCH_ONE
+  outputDbFile: false
+  retry:
+    type: constant
+    interval: PT2S
+    maxAttempts: 2
+  inputFiles:
+    ledger.json: '{{ outputs.ledger.uri }}'
+    request.json: '{{ outputs.request.uri }}'
+- id: apply
+  type: io.kestra.plugin.core.flow.If
+  condition: '{{ outputs.check_recovery.outputs[0].row.result == ''CLOSED'' or outputs.check_recovery.outputs[0].row.result == ''UPDATED'' }}'
+  then:
+  - id: save_recovery
+    type: io.kestra.plugin.core.kv.Set
+    key: lotlock_ledger
+    kvType: JSON
+    value: '{{ outputs.check_recovery.outputs[0].row.ledger_json }}'
+  else:
+  - id: no_recovery_change
+    type: io.kestra.plugin.core.log.Log
+    level: INFO
+    message: Ledger unchanged.
+- id: recovery_result
+  type: io.kestra.plugin.core.log.Log
+  level: INFO
+  message: 'Recovery result: {{ outputs.check_recovery.outputs[0].row.result }}'
+errors:
+- id: reconcile_error
+  type: io.kestra.plugin.core.log.Log
+  level: ERROR
+  message: LotLock flow {{ flow.id }} failed in execution {{ execution.id }}. Check the failed task before retrying.
+- id: reconcile_failure_record
+  type: io.kestra.plugin.core.storage.Write
+  extension: .json
+  content: '{{ {"flow": flow.id, "execution": execution.id, "status": "FAILED"} | toJson }}'

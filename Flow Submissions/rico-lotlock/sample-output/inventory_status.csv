@@ -1,0 +1,43 @@
+location,lot_id,name,on_hand,shipped,status
+Central warehouse,FIN-BAR-A,Peanut oat bars A,48,25,HOLD
+Central warehouse,FIN-BAR-B,Peanut oat bars B,18,25,AVAILABLE
+Central warehouse,FIN-BITES-A,Peanut apple bites A,27,2,HOLD
+Central warehouse,FIN-BITES-B,Peanut apple bites B,41,3,AVAILABLE
+Central warehouse,FIN-BOX-A,Snack boxes A,40,7,HOLD
+Central warehouse,FIN-BOX-B,Snack boxes B,56,5,AVAILABLE
+Central warehouse,FIN-CRISP-A,Apple oat crisps A,25,9,AVAILABLE
+Central warehouse,FIN-CRISP-B,Apple oat crisps B,15,24,AVAILABLE
+Central warehouse,ING-APPLE-A,Apple puree batch A,49,0,AVAILABLE
+Central warehouse,ING-APPLE-B,Apple puree batch B,28,0,AVAILABLE
+Central warehouse,ING-OAT-A,Oat flakes batch A,13,0,AVAILABLE
+Central warehouse,ING-OAT-B,Oat flakes batch B,8,0,AVAILABLE
+Central warehouse,ING-PEANUT-A,Peanut spread batch A,14,0,HOLD
+Central warehouse,ING-PEANUT-B,Peanut spread batch B,37,0,AVAILABLE
+Central warehouse,MID-FILL-A,Oat and peanut filling A,58,0,HOLD
+Central warehouse,MID-FILL-B,Oat and peanut filling B,37,0,AVAILABLE
+Central warehouse,MID-FRUIT-A,Oat and apple mixture A,33,0,AVAILABLE
+Central warehouse,MID-FRUIT-B,Oat and apple mixture B,32,0,AVAILABLE
+East market,FIN-BAR-A,Peanut oat bars A,19,11,HOLD
+East market,FIN-BAR-B,Peanut oat bars B,55,25,AVAILABLE
+East market,FIN-BITES-A,Peanut apple bites A,60,20,HOLD
+East market,FIN-BITES-B,Peanut apple bites B,34,12,AVAILABLE
+East market,FIN-BOX-A,Snack boxes A,29,11,HOLD
+East market,FIN-BOX-B,Snack boxes B,12,2,AVAILABLE
+East market,FIN-CRISP-A,Apple oat crisps A,12,20,AVAILABLE
+East market,FIN-CRISP-B,Apple oat crisps B,11,10,AVAILABLE
+North pantry,FIN-BAR-A,Peanut oat bars A,19,12,HOLD
+North pantry,FIN-BAR-B,Peanut oat bars B,37,11,AVAILABLE
+North pantry,FIN-BITES-A,Peanut apple bites A,24,24,HOLD
+North pantry,FIN-BITES-B,Peanut apple bites B,25,24,AVAILABLE
+North pantry,FIN-BOX-A,Snack boxes A,18,23,HOLD
+North pantry,FIN-BOX-B,Snack boxes B,25,18,AVAILABLE
+North pantry,FIN-CRISP-A,Apple oat crisps A,51,19,AVAILABLE
+North pantry,FIN-CRISP-B,Apple oat crisps B,20,24,AVAILABLE
+South pantry,FIN-BAR-A,Peanut oat bars A,46,5,HOLD
+South pantry,FIN-BAR-B,Peanut oat bars B,28,19,AVAILABLE
+South pantry,FIN-BITES-A,Peanut apple bites A,24,13,HOLD
+South pantry,FIN-BITES-B,Peanut apple bites B,44,2,AVAILABLE
+South pantry,FIN-BOX-A,Snack boxes A,22,12,HOLD
+South pantry,FIN-BOX-B,Snack boxes B,59,20,AVAILABLE
+South pantry,FIN-CRISP-A,Apple oat crisps A,50,10,AVAILABLE
+South pantry,FIN-CRISP-B,Apple oat crisps B,38,8,AVAILABLE

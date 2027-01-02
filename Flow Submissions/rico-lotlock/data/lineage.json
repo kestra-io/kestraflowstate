@@ -1,0 +1,82 @@
+[
+  {
+    "parent_lot": "ING-PEANUT-A",
+    "child_lot": "MID-FILL-A"
+  },
+  {
+    "parent_lot": "ING-OAT-A",
+    "child_lot": "MID-FILL-A"
+  },
+  {
+    "parent_lot": "ING-OAT-A",
+    "child_lot": "MID-FRUIT-A"
+  },
+  {
+    "parent_lot": "ING-APPLE-A",
+    "child_lot": "MID-FRUIT-A"
+  },
+  {
+    "parent_lot": "MID-FILL-A",
+    "child_lot": "FIN-BAR-A"
+  },
+  {
+    "parent_lot": "MID-FRUIT-A",
+    "child_lot": "FIN-CRISP-A"
+  },
+  {
+    "parent_lot": "MID-FILL-A",
+    "child_lot": "FIN-BITES-A"
+  },
+  {
+    "parent_lot": "MID-FRUIT-A",
+    "child_lot": "FIN-BITES-A"
+  },
+  {
+    "parent_lot": "FIN-BAR-A",
+    "child_lot": "FIN-BOX-A"
+  },
+  {
+    "parent_lot": "FIN-BITES-A",
+    "child_lot": "FIN-BOX-A"
+  },
+  {
+    "parent_lot": "ING-PEANUT-B",
+    "child_lot": "MID-FILL-B"
+  },
+  {
+    "parent_lot": "ING-OAT-B",
+    "child_lot": "MID-FILL-B"
+  },
+  {
+    "parent_lot": "ING-OAT-B",
+    "child_lot": "MID-FRUIT-B"
+  },
+  {
+    "parent_lot": "ING-APPLE-B",
+    "child_lot": "MID-FRUIT-B"
+  },
+  {
+    "parent_lot": "MID-FILL-B",
+    "child_lot": "FIN-BAR-B"
+  },
+  {
+    "parent_lot": "MID-FRUIT-B",
+    "child_lot": "FIN-CRISP-B"
+  },
+  {
+    "parent_lot": "MID-FILL-B",
+    "child_lot": "FIN-BITES-B"
+  },
+  {
+    "parent_lot": "MID-FRUIT-B",
+    "child_lot": "FIN-BITES-B"
+  },
+  {
+    "parent_lot": "FIN-BAR-B",
+    "child_lot": "FIN-BOX-B"
+  },
+  {
+    "parent_lot": "FIN-BITES-B",
+    "child_lot": "FIN-BOX-B"
+  }
+]

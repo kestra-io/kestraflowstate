@@ -1,0 +1,3 @@
+incident_id,lot_id,severity,status,held_units,shipped_units,recovered_units,outstanding_units
+REC-2027-001,ING-PEANUT-A,CLASS_I,OPEN,448,165,0,613
+REC-2027-002,MID-FILL-A,CLASS_II,OPEN,434,165,0,599

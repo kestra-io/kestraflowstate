@@ -1,0 +1,110 @@
+[
+  {
+    "lot_id": "ING-PEANUT-A",
+    "name": "Peanut spread batch A",
+    "product": "Peanut spread",
+    "kind": "ingredient"
+  },
+  {
+    "lot_id": "ING-PEANUT-B",
+    "name": "Peanut spread batch B",
+    "product": "Peanut spread",
+    "kind": "ingredient"
+  },
+  {
+    "lot_id": "ING-OAT-A",
+    "name": "Oat flakes batch A",
+    "product": "Oat flakes",
+    "kind": "ingredient"
+  },
+  {
+    "lot_id": "ING-OAT-B",
+    "name": "Oat flakes batch B",
+    "product": "Oat flakes",
+    "kind": "ingredient"
+  },
+  {
+    "lot_id": "ING-APPLE-A",
+    "name": "Apple puree batch A",
+    "product": "Apple puree",
+    "kind": "ingredient"
+  },
+  {
+    "lot_id": "ING-APPLE-B",
+    "name": "Apple puree batch B",
+    "product": "Apple puree",
+    "kind": "ingredient"
+  },
+  {
+    "lot_id": "MID-FILL-A",
+    "name": "Oat and peanut filling A",
+    "product": "Oat and peanut filling",
+    "kind": "intermediate"
+  },
+  {
+    "lot_id": "MID-FRUIT-A",
+    "name": "Oat and apple mixture A",
+    "product": "Oat and apple mixture",
+    "kind": "intermediate"
+  },
+  {
+    "lot_id": "FIN-BAR-A",
+    "name": "Peanut oat bars A",
+    "product": "Peanut oat bars",
+    "kind": "finished"
+  },
+  {
+    "lot_id": "FIN-CRISP-A",
+    "name": "Apple oat crisps A",
+    "product": "Apple oat crisps",
+    "kind": "finished"
+  },
+  {
+    "lot_id": "FIN-BITES-A",
+    "name": "Peanut apple bites A",
+    "product": "Peanut apple bites",
+    "kind": "finished"
+  },
+  {
+    "lot_id": "FIN-BOX-A",
+    "name": "Snack boxes A",
+    "product": "Snack boxes",
+    "kind": "finished"
+  },
+  {
+    "lot_id": "MID-FILL-B",
+    "name": "Oat and peanut filling B",
+    "product": "Oat and peanut filling",
+    "kind": "intermediate"
+  },
+  {
+    "lot_id": "MID-FRUIT-B",
+    "name": "Oat and apple mixture B",
+    "product": "Oat and apple mixture",
+    "kind": "intermediate"
+  },
+  {
+    "lot_id": "FIN-BAR-B",
+    "name": "Peanut oat bars B",
+    "product": "Peanut oat bars",
+    "kind": "finished"
+  },
+  {
+    "lot_id": "FIN-CRISP-B",
+    "name": "Apple oat crisps B",
+    "product": "Apple oat crisps",
+    "kind": "finished"
+  },
+  {
+    "lot_id": "FIN-BITES-B",
+    "name": "Peanut apple bites B",
+    "product": "Peanut apple bites",
+    "kind": "finished"
+  },
+  {
+    "lot_id": "FIN-BOX-B",
+    "name": "Snack boxes B",
+    "product": "Snack boxes",
+    "kind": "finished"
+  }
+]

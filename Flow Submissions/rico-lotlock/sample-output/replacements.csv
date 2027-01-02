@@ -1,0 +1,13 @@
+location,product,needed,replacement_lots,replacement_units
+Central warehouse,Peanut apple bites,27,FIN-BITES-B,41
+Central warehouse,Peanut oat bars,48,FIN-BAR-B,18
+Central warehouse,Snack boxes,40,FIN-BOX-B,56
+East market,Peanut apple bites,60,FIN-BITES-B,34
+East market,Peanut oat bars,19,FIN-BAR-B,55
+East market,Snack boxes,29,FIN-BOX-B,12
+North pantry,Peanut apple bites,24,FIN-BITES-B,25
+North pantry,Peanut oat bars,19,FIN-BAR-B,37
+North pantry,Snack boxes,18,FIN-BOX-B,25
+South pantry,Peanut apple bites,24,FIN-BITES-B,44
+South pantry,Peanut oat bars,46,FIN-BAR-B,28
+South pantry,Snack boxes,22,FIN-BOX-B,59
