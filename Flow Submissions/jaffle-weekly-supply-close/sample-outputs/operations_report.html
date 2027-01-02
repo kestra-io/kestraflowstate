@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <title>Jaffle Shop weekly supply close</title>
+  <style type="text/css">
+    body { font-family: Helvetica, Arial, sans-serif; color: #1c2430; font-size: 11px; }
+    h1 { font-size: 20px; margin-bottom: 4px; }
+    h2 { font-size: 14px; margin-top: 16px; border-bottom: 1px solid #d5dbe3; padding-bottom: 3px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+    th, td { border: 1px solid #d5dbe3; padding: 4px 6px; text-align: left; }
+    th { background: #eef3f8; }
+    td.num, th.num { text-align: right; }
+    .note { color: #4b5563; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Jaffle Shop weekly supply close</h1>
+  <p>Sales window ending <strong>2018-08-31</strong>, using the previous <strong>28</strong> days.
+  The purchase covers the next <strong>7</strong> days, plus <strong>15%</strong> safety stock.</p>
+  <h2>Chain totals</h2>
+  <ul>
+    <li>Stores with sales in the window: 4</li>
+    <li>Purchase lines: 260</li>
+    <li>Units to order: 42921</li>
+    <li>Estimated supply cost: $11339.78</li>
+    <li>Lines where demand rose at least 15% versus the previous window: 121</li>
+  </ul>
+  <h2>Store summary</h2>
+  <table>
+    <tr><th>Store</th><th class="num">Units to order</th><th class="num">Estimated cost</th><th class="num">Perishable units</th><th class="num">Rising lines</th><th class="num">Falling lines</th></tr>
+    
+    <tr><td>Brooklyn</td><td class="num">16736</td><td class="num">$4424.62</td><td class="num">7353</td><td class="num">0</td><td class="num">0</td></tr>
+    
+    <tr><td>Philadelphia</td><td class="num">10249</td><td class="num">$2682.6</td><td class="num">4477</td><td class="num">7</td><td class="num">0</td></tr>
+    
+    <tr><td>Chicago</td><td class="num">8893</td><td class="num">$2378.98</td><td class="num">3941</td><td class="num">49</td><td class="num">0</td></tr>
+    
+    <tr><td>San Francisco</td><td class="num">7043</td><td class="num">$1853.58</td><td class="num">3100</td><td class="num">65</td><td class="num">0</td></tr>
+    
+  </table>
+  <h2>Demand that rose at least 15%</h2>
+  <table>
+    <tr><th>Store</th><th>Product</th><th>Supply</th><th class="num">Change</th><th class="num">Units to order</th></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>pineapple</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>cheese</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>bread</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>ghost pepper sauce</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>cutlery - fork</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>pulled pork</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>napkin</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>compostable cutlery - knife</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>flame impala</td><td>serving boat</td><td class="num">63.5%</td><td class="num">74</td></tr>
+    
+    <tr><td>San Francisco</td><td>tangaroo</td><td>mango</td><td class="num">43.9%</td><td class="num">186</td></tr>
+    
+    <tr><td>San Francisco</td><td>tangaroo</td><td>16oz compostable clear lid</td><td class="num">43.9%</td><td class="num">186</td></tr>
+    
+    <tr><td>San Francisco</td><td>tangaroo</td><td>biodegradable straw</td><td class="num">43.9%</td><td class="num">186</td></tr>
+    
+  </table>
+  <h2>Data quality</h2>
+  <table>
+    <tr><th>Check</th><th>Status</th><th>Detail</th><th>Severity</th></tr>
+    
+    <tr><td>duplicate_order_ids</td><td>PASS</td><td>0 duplicate ids</td><td>critical</td></tr>
+    
+    <tr><td>items_loaded</td><td>PASS</td><td>370544</td><td>critical</td></tr>
+    
+    <tr><td>orders_loaded</td><td>PASS</td><td>231657</td><td>critical</td></tr>
+    
+    <tr><td>supplies_without_product</td><td>PASS</td><td>0 supply rows</td><td>critical</td></tr>
+    
+    <tr><td>unknown_product_skus</td><td>PASS</td><td>0 item rows</td><td>critical</td></tr>
+    
+    <tr><td>unknown_stores</td><td>PASS</td><td>0 orders</td><td>critical</td></tr>
+    
+    <tr><td>order_total_differs_from_subtotal_plus_tax</td><td>WARN</td><td>16491 orders</td><td>warning</td></tr>
+    
+    <tr><td>orders_without_line_items</td><td>WARN</td><td>4250 of 231657 orders</td><td>warning</td></tr>
+    
+    <tr><td>stores_with_no_orders</td><td>WARN</td><td>New Orleans</td><td>warning</td></tr>
+    
+  </table>
+  <p class="note">Each bill-of-materials row is treated as one unit of that supply per item sold. Customer names are not included.</p>
+</body>
+</html>

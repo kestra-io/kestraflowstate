@@ -1,0 +1,5 @@
+store,order_units,order_cost_usd,perishable_units,rising_lines,falling_lines
+Brooklyn,16736,4424.62,7353,0,0
+Philadelphia,10249,2682.6,4477,7,0
+Chicago,8893,2378.98,3941,49,0
+San Francisco,7043,1853.58,3100,65,0
