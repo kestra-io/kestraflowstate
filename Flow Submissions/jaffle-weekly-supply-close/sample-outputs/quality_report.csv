@@ -1,0 +1,10 @@
+check_name,status,detail,severity
+duplicate_order_ids,PASS,0 duplicate ids,critical
+items_loaded,PASS,370544,critical
+orders_loaded,PASS,231657,critical
+supplies_without_product,PASS,0 supply rows,critical
+unknown_product_skus,PASS,0 item rows,critical
+unknown_stores,PASS,0 orders,critical
+order_total_differs_from_subtotal_plus_tax,WARN,16491 orders,warning
+orders_without_line_items,WARN,4250 of 231657 orders,warning
+stores_with_no_orders,WARN,New Orleans,warning

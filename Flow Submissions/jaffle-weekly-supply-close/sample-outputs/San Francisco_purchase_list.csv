@@ -1,0 +1,66 @@
+supply_id,supply,supply_class,product,units_sold,change_pct,order_units,unit_cost_usd,order_cost_usd,demand_signal
+SUP-005,16oz compostable clear cup,packaging_or_stable,adele-ade,607,30.0,175,0.13,22.75,rising
+SUP-005,16oz compostable clear cup,packaging_or_stable,chai and mighty,606,20.2,175,0.13,22.75,rising
+SUP-005,16oz compostable clear cup,packaging_or_stable,for richer or pourover ,572,20.7,165,0.13,21.45,rising
+SUP-005,16oz compostable clear cup,packaging_or_stable,tangaroo,646,43.9,186,0.13,24.18,rising
+SUP-005,16oz compostable clear cup,packaging_or_stable,vanilla ice,582,28.8,168,0.13,21.84,rising
+SUP-006,16oz compostable clear lid,packaging_or_stable,adele-ade,607,30.0,175,0.04,7.0,rising
+SUP-006,16oz compostable clear lid,packaging_or_stable,chai and mighty,606,20.2,175,0.04,7.0,rising
+SUP-006,16oz compostable clear lid,packaging_or_stable,for richer or pourover ,572,20.7,165,0.04,6.6,rising
+SUP-006,16oz compostable clear lid,packaging_or_stable,tangaroo,646,43.9,186,0.04,7.44,rising
+SUP-006,16oz compostable clear lid,packaging_or_stable,vanilla ice,582,28.8,168,0.04,6.72,rising
+SUP-007,biodegradable straw,packaging_or_stable,adele-ade,607,30.0,175,0.13,22.75,rising
+SUP-007,biodegradable straw,packaging_or_stable,chai and mighty,606,20.2,175,0.13,22.75,rising
+SUP-007,biodegradable straw,packaging_or_stable,for richer or pourover ,572,20.7,165,0.13,21.45,rising
+SUP-007,biodegradable straw,packaging_or_stable,tangaroo,646,43.9,186,0.13,24.18,rising
+SUP-007,biodegradable straw,packaging_or_stable,vanilla ice,582,28.8,168,0.13,21.84,rising
+SUP-001,compostable cutlery - knife,packaging_or_stable,doctor stew,208,19.5,60,0.07,4.2,rising
+SUP-001,compostable cutlery - knife,packaging_or_stable,flame impala,255,63.5,74,0.07,5.18,rising
+SUP-001,compostable cutlery - knife,packaging_or_stable,mel-bun,255,24.4,74,0.07,5.18,rising
+SUP-001,compostable cutlery - knife,packaging_or_stable,nutellaphone who dis?,215,43.3,62,0.07,4.34,rising
+SUP-001,compostable cutlery - knife,packaging_or_stable,the krautback,222,18.1,64,0.07,4.48,rising
+SUP-002,cutlery - fork,packaging_or_stable,doctor stew,208,19.5,60,0.07,4.2,rising
+SUP-002,cutlery - fork,packaging_or_stable,flame impala,255,63.5,74,0.07,5.18,rising
+SUP-002,cutlery - fork,packaging_or_stable,mel-bun,255,24.4,74,0.07,5.18,rising
+SUP-002,cutlery - fork,packaging_or_stable,nutellaphone who dis?,215,43.3,62,0.07,4.34,rising
+SUP-002,cutlery - fork,packaging_or_stable,the krautback,222,18.1,64,0.07,4.48,rising
+SUP-004,napkin,packaging_or_stable,doctor stew,208,19.5,60,0.04,2.4,rising
+SUP-004,napkin,packaging_or_stable,flame impala,255,63.5,74,0.04,2.96,rising
+SUP-004,napkin,packaging_or_stable,mel-bun,255,24.4,74,0.04,2.96,rising
+SUP-004,napkin,packaging_or_stable,nutellaphone who dis?,215,43.3,62,0.04,2.48,rising
+SUP-004,napkin,packaging_or_stable,the krautback,222,18.1,64,0.04,2.56,rising
+SUP-003,serving boat,packaging_or_stable,doctor stew,208,19.5,60,0.11,6.6,rising
+SUP-003,serving boat,packaging_or_stable,flame impala,255,63.5,74,0.11,8.14,rising
+SUP-003,serving boat,packaging_or_stable,mel-bun,255,24.4,74,0.11,8.14,rising
+SUP-003,serving boat,packaging_or_stable,nutellaphone who dis?,215,43.3,62,0.11,6.82,rising
+SUP-003,serving boat,packaging_or_stable,the krautback,222,18.1,64,0.11,7.04,rising
+SUP-012,banana,perishable,nutellaphone who dis?,215,43.3,62,0.13,8.06,rising
+SUP-013,beef stew,perishable,doctor stew,208,19.5,60,1.69,101.4,rising
+SUP-009,bread,perishable,doctor stew,208,19.5,60,0.33,19.8,rising
+SUP-009,bread,perishable,flame impala,255,63.5,74,0.33,24.42,rising
+SUP-009,bread,perishable,mel-bun,255,24.4,74,0.33,24.42,rising
+SUP-009,bread,perishable,nutellaphone who dis?,215,43.3,62,0.33,20.46,rising
+SUP-009,bread,perishable,the krautback,222,18.1,64,0.33,21.12,rising
+SUP-008,chai mix,perishable,chai and mighty,606,20.2,175,0.98,171.5,rising
+SUP-010,cheese,perishable,doctor stew,208,19.5,60,0.2,12.0,rising
+SUP-010,cheese,perishable,flame impala,255,63.5,74,0.2,14.8,rising
+SUP-010,cheese,perishable,mel-bun,255,24.4,74,0.2,14.8,rising
+SUP-010,cheese,perishable,the krautback,222,18.1,64,0.2,12.8,rising
+SUP-026,coffee,perishable,for richer or pourover ,572,20.7,165,0.52,85.8,rising
+SUP-026,coffee,perishable,vanilla ice,582,28.8,168,0.52,87.36,rising
+SUP-027,french vanilla syrup,perishable,vanilla ice,582,28.8,168,0.72,120.96,rising
+SUP-021,ghost pepper sauce,perishable,flame impala,255,63.5,74,0.2,14.8,rising
+SUP-015,house-pickled cabbage sauerkraut,perishable,the krautback,222,18.1,64,0.43,27.52,rising
+SUP-028,kiwi,perishable,adele-ade,607,30.0,175,0.2,35.0,rising
+SUP-014,lamb and pork bratwurst,perishable,the krautback,222,18.1,64,2.34,149.76,rising
+SUP-029,lime,perishable,adele-ade,607,30.0,175,0.13,22.75,rising
+SUP-022,mango,perishable,tangaroo,646,43.9,186,0.32,59.52,rising
+SUP-019,melon,perishable,mel-bun,255,24.4,74,0.33,24.42,rising
+SUP-020,minced beef,perishable,mel-bun,255,24.4,74,1.24,91.76,rising
+SUP-016,mustard,perishable,the krautback,222,18.1,64,0.07,4.48,rising
+SUP-011,nutella,perishable,nutellaphone who dis?,215,43.3,62,0.46,28.52,rising
+SUP-024,oatmilk,perishable,chai and mighty,606,20.2,175,0.11,19.25,rising
+SUP-018,pineapple,perishable,flame impala,255,63.5,74,0.26,19.24,rising
+SUP-017,pulled pork,perishable,flame impala,255,63.5,74,2.15,159.1,rising
+SUP-023,tangerine,perishable,tangaroo,646,43.9,186,0.2,37.2,rising
+SUP-025,whey protein,perishable,chai and mighty,606,20.2,175,0.36,63.0,rising

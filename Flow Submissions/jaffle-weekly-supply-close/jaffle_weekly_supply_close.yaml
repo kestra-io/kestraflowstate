@@ -1,0 +1,571 @@
+id: jaffle_weekly_supply_close
+namespace: flowstate.jaffle
+
+description: |
+  Weekly supply close for Jaffle Shop, a fictional chain of sandwich and coffee stores.
+
+  Store managers currently rebuild ingredient and packaging orders by hand from POS exports.
+  This flow downloads the six Jaffle Shop source files, checks them, and, when the data is usable,
+  turns recent item sales and the bill of materials into a purchase plan for the next cover period.
+
+  It publishes a data-quality report, a chain purchase order, one purchase list per store that sold
+  items in the window, and an HTML operations pack plus a PDF of the same pack.
+
+  Customer names are part of the provided dataset and are downloaded with it.
+  They are never written to any report.
+
+  Assumption: each bill-of-materials row is one unit of that supply per item sold.
+  Supply costs and menu prices are stored in cents.
+
+labels:
+  event: hackathon
+  dataset: jaffle-shop
+  track: data-pipelines
+
+inputs:
+  - id: lookback_days
+    type: INT
+    displayName: Days of sales used to estimate demand
+    defaults: 28
+    min: 7
+    max: 90
+
+  - id: cover_days
+    type: INT
+    displayName: Days the purchase should cover
+    defaults: 7
+    min: 1
+    max: 28
+
+  - id: safety_stock_pct
+    type: INT
+    displayName: Safety stock, percent added on top of expected use
+    defaults: 15
+    min: 0
+    max: 100
+
+  - id: as_of_date
+    type: STRING
+    displayName: Last day of the sales window (YYYY-MM-DD)
+    description: Leave blank to use the latest order date in the dataset.
+    required: true
+    defaults: ""
+
+  - id: max_missing_item_rate
+    type: FLOAT
+    displayName: Share of orders without line items that is still reported as a warning
+    defaults: 0.03
+    min: 0
+    max: 1
+
+variables:
+  data_url: https://huggingface.co/datasets/annageller/kestra/resolve/main/jaffle-data
+
+tasks:
+  - id: extract
+    type: io.kestra.plugin.core.flow.Parallel
+    tasks:
+      - id: download_orders
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_orders.csv"
+        retry:
+          type: constant
+          interval: PT5S
+          maxAttempts: 3
+
+      - id: download_items
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_items.csv"
+        retry:
+          type: constant
+          interval: PT5S
+          maxAttempts: 3
+
+      - id: download_products
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_products.csv"
+        retry:
+          type: constant
+          interval: PT5S
+          maxAttempts: 3
+
+      - id: download_stores
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_stores.csv"
+        retry:
+          type: constant
+          interval: PT5S
+          maxAttempts: 3
+
+      - id: download_supplies
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_supplies.csv"
+        retry:
+          type: constant
+          interval: PT5S
+          maxAttempts: 3
+
+      - id: download_customers
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_customers.csv"
+        retry:
+          type: constant
+          interval: PT5S
+          maxAttempts: 3
+
+  - id: quality_checks
+    type: io.kestra.plugin.jdbc.duckdb.Queries
+    inputFiles:
+      orders.csv: "{{ outputs.download_orders.uri }}"
+      items.csv: "{{ outputs.download_items.uri }}"
+      products.csv: "{{ outputs.download_products.uri }}"
+      stores.csv: "{{ outputs.download_stores.uri }}"
+      supplies.csv: "{{ outputs.download_supplies.uri }}"
+      customers.csv: "{{ outputs.download_customers.uri }}"
+    sql: |
+      CREATE TABLE orders AS SELECT * FROM read_csv_auto('{{ workingDir }}/orders.csv');
+      CREATE TABLE items AS SELECT * FROM read_csv_auto('{{ workingDir }}/items.csv');
+      CREATE TABLE products AS SELECT * FROM read_csv_auto('{{ workingDir }}/products.csv');
+      CREATE TABLE stores AS SELECT * FROM read_csv_auto('{{ workingDir }}/stores.csv');
+      CREATE TABLE supplies AS SELECT * FROM read_csv_auto('{{ workingDir }}/supplies.csv');
+      CREATE TABLE customers AS SELECT * FROM read_csv_auto('{{ workingDir }}/customers.csv');
+
+      COPY (
+        WITH checks AS (
+          SELECT 'orders_loaded' AS check_name,
+                 CASE WHEN COUNT(*) > 0 THEN 'PASS' ELSE 'FAIL' END AS status,
+                 COUNT(*)::VARCHAR AS detail,
+                 'critical' AS severity
+          FROM orders
+          UNION ALL
+          SELECT 'items_loaded',
+                 CASE WHEN COUNT(*) > 0 THEN 'PASS' ELSE 'FAIL' END,
+                 COUNT(*)::VARCHAR,
+                 'critical'
+          FROM items
+          UNION ALL
+          SELECT 'duplicate_order_ids',
+                 CASE WHEN COUNT(*) = COUNT(DISTINCT id) THEN 'PASS' ELSE 'FAIL' END,
+                 (COUNT(*) - COUNT(DISTINCT id))::VARCHAR || ' duplicate ids',
+                 'critical'
+          FROM orders
+          UNION ALL
+          SELECT 'unknown_product_skus',
+                 CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'FAIL' END,
+                 COUNT(*)::VARCHAR || ' item rows',
+                 'critical'
+          FROM items i
+          LEFT JOIN products p ON p.sku = i.sku
+          WHERE p.sku IS NULL
+          UNION ALL
+          SELECT 'unknown_stores',
+                 CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'FAIL' END,
+                 COUNT(*)::VARCHAR || ' orders',
+                 'critical'
+          FROM orders o
+          LEFT JOIN stores s ON s.id = o.store_id
+          WHERE s.id IS NULL
+          UNION ALL
+          SELECT 'supplies_without_product',
+                 CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'FAIL' END,
+                 COUNT(*)::VARCHAR || ' supply rows',
+                 'critical'
+          FROM supplies su
+          LEFT JOIN products p ON p.sku = su.sku
+          WHERE p.sku IS NULL
+          UNION ALL
+          SELECT 'orders_without_line_items',
+                 CASE WHEN COUNT(*) FILTER (WHERE i.order_id IS NULL) = 0 THEN 'PASS' ELSE 'WARN' END,
+                 COUNT(*) FILTER (WHERE i.order_id IS NULL)::VARCHAR || ' of ' || COUNT(*)::VARCHAR || ' orders',
+                 'warning'
+          FROM orders o
+          LEFT JOIN (SELECT DISTINCT order_id FROM items) i ON i.order_id = o.id
+          UNION ALL
+          SELECT 'stores_with_no_orders',
+                 CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'WARN' END,
+                 COALESCE(STRING_AGG(s.name, ', '), 'none'),
+                 'warning'
+          FROM stores s
+          LEFT JOIN orders o ON o.store_id = s.id
+          WHERE o.id IS NULL
+          UNION ALL
+          SELECT 'order_total_differs_from_subtotal_plus_tax',
+                 CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'WARN' END,
+                 COUNT(*)::VARCHAR || ' orders',
+                 'warning'
+          FROM orders
+          WHERE subtotal + tax_paid <> order_total
+        )
+        SELECT * FROM checks
+        ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, check_name
+      ) TO '{{ workingDir }}/quality_report.csv' (HEADER, DELIMITER ',');
+
+      SELECT
+        COUNT(*) FILTER (WHERE status = 'FAIL' AND severity = 'critical') AS critical_failures,
+        COUNT(*) FILTER (WHERE status = 'WARN') AS warnings,
+        COUNT(*) AS checks
+      FROM read_csv_auto('{{ workingDir }}/quality_report.csv');
+    fetchType: NONE
+
+  - id: quality_counts
+    type: io.kestra.plugin.jdbc.duckdb.Query
+    inputFiles:
+      quality_report.csv: "{{ outputs.quality_checks.outputFiles['quality_report.csv'] }}"
+    sql: |
+      SELECT
+        COUNT(*) FILTER (WHERE status = 'FAIL' AND severity = 'critical') AS critical_failures,
+        COUNT(*) FILTER (WHERE status = 'WARN') AS warnings,
+        COUNT(*) AS checks
+      FROM read_csv_auto('{{ workingDir }}/quality_report.csv')
+    fetchType: FETCH_ONE
+
+  - id: quality_gate
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ outputs.quality_counts.row.critical_failures == 0 }}"
+    then:
+      - id: plan_window
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          orders.csv: "{{ outputs.download_orders.uri }}"
+        sql: |
+          SELECT
+            COALESCE(
+              NULLIF('{{ inputs.as_of_date }}', ''),
+              CAST(MAX(ordered_at) AS DATE)::VARCHAR
+            ) AS as_of_date,
+            CAST(MIN(ordered_at) AS DATE)::VARCHAR AS first_order_date,
+            CAST(MAX(ordered_at) AS DATE)::VARCHAR AS last_order_date
+          FROM read_csv_auto('{{ workingDir }}/orders.csv')
+        fetchType: FETCH_ONE
+
+      - id: build_plan
+        type: io.kestra.plugin.jdbc.duckdb.Queries
+        inputFiles:
+          orders.csv: "{{ outputs.download_orders.uri }}"
+          items.csv: "{{ outputs.download_items.uri }}"
+          products.csv: "{{ outputs.download_products.uri }}"
+          stores.csv: "{{ outputs.download_stores.uri }}"
+          supplies.csv: "{{ outputs.download_supplies.uri }}"
+        sql: |
+          CREATE TABLE orders AS SELECT * FROM read_csv_auto('{{ workingDir }}/orders.csv');
+          CREATE TABLE items AS SELECT * FROM read_csv_auto('{{ workingDir }}/items.csv');
+          CREATE TABLE products AS SELECT * FROM read_csv_auto('{{ workingDir }}/products.csv');
+          CREATE TABLE stores AS SELECT * FROM read_csv_auto('{{ workingDir }}/stores.csv');
+          CREATE TABLE supplies AS SELECT * FROM read_csv_auto('{{ workingDir }}/supplies.csv');
+
+          CREATE TABLE params AS
+          SELECT
+            CAST('{{ outputs.plan_window.row.as_of_date }}' AS DATE) AS as_of_date,
+            {{ inputs.lookback_days }} AS lookback_days,
+            {{ inputs.cover_days }} AS cover_days,
+            {{ inputs.safety_stock_pct }} AS safety_stock_pct;
+
+          CREATE TABLE sales AS
+          SELECT
+            s.name AS store,
+            i.sku,
+            p.name AS product,
+            p.type AS product_type,
+            CAST(o.ordered_at AS DATE) AS sale_date
+          FROM items i
+          JOIN orders o ON o.id = i.order_id
+          JOIN stores s ON s.id = o.store_id
+          JOIN products p ON p.sku = i.sku;
+
+          CREATE TABLE current_sales AS
+          SELECT store, sku, product, product_type, COUNT(*) AS units_sold
+          FROM sales, params
+          WHERE sale_date > as_of_date - lookback_days
+            AND sale_date <= as_of_date
+          GROUP BY store, sku, product, product_type;
+
+          CREATE TABLE previous_sales AS
+          SELECT store, sku, COUNT(*) AS units_sold
+          FROM sales, params
+          WHERE sale_date > as_of_date - (lookback_days * 2)
+            AND sale_date <= as_of_date - lookback_days
+          GROUP BY store, sku;
+
+          CREATE TABLE demand AS
+          SELECT
+            c.store,
+            c.sku,
+            c.product,
+            c.product_type,
+            c.units_sold,
+            COALESCE(p.units_sold, 0) AS previous_units_sold,
+            CASE
+              WHEN COALESCE(p.units_sold, 0) = 0 THEN NULL
+              ELSE ROUND((c.units_sold - p.units_sold) * 100.0 / p.units_sold, 1)
+            END AS change_pct
+          FROM current_sales c
+          LEFT JOIN previous_sales p
+            ON p.store = c.store AND p.sku = c.sku;
+
+          CREATE TABLE supply_plan AS
+          SELECT
+            d.store,
+            su.id AS supply_id,
+            su.name AS supply,
+            CASE WHEN su.perishable THEN 'perishable' ELSE 'packaging_or_stable' END AS supply_class,
+            d.sku,
+            d.product,
+            d.units_sold,
+            d.previous_units_sold,
+            d.change_pct,
+            CAST(CEIL(d.units_sold * 1.0 / params.lookback_days * params.cover_days) AS INTEGER) AS expected_units,
+            CAST(CEIL(d.units_sold * 1.0 / params.lookback_days * params.cover_days * (1 + params.safety_stock_pct / 100.0)) AS INTEGER) AS order_units,
+            ROUND(su.cost / 100.0, 2) AS unit_cost_usd,
+            ROUND(
+              CEIL(d.units_sold * 1.0 / params.lookback_days * params.cover_days * (1 + params.safety_stock_pct / 100.0))
+              * su.cost / 100.0
+            , 2) AS order_cost_usd,
+            CASE
+              WHEN d.change_pct IS NULL THEN 'new'
+              WHEN d.change_pct >= 15 THEN 'rising'
+              WHEN d.change_pct <= -15 THEN 'falling'
+              ELSE 'steady'
+            END AS demand_signal
+          FROM demand d
+          JOIN supplies su ON su.sku = d.sku
+          CROSS JOIN params;
+
+          COPY (
+            SELECT
+              store, supply_id, supply, supply_class, sku, product,
+              units_sold, previous_units_sold, change_pct, expected_units,
+              order_units, unit_cost_usd, order_cost_usd, demand_signal
+            FROM supply_plan
+            ORDER BY store, supply_class, supply, product
+          ) TO '{{ workingDir }}/purchase_order.csv' (HEADER, DELIMITER ',');
+
+          COPY (
+            SELECT
+              store,
+              SUM(order_units) AS order_units,
+              ROUND(SUM(order_cost_usd), 2) AS order_cost_usd,
+              SUM(order_units) FILTER (WHERE supply_class = 'perishable') AS perishable_units,
+              COUNT(*) FILTER (WHERE demand_signal = 'rising') AS rising_lines,
+              COUNT(*) FILTER (WHERE demand_signal = 'falling') AS falling_lines
+            FROM supply_plan
+            GROUP BY store
+            ORDER BY order_cost_usd DESC
+          ) TO '{{ workingDir }}/store_summary.csv' (HEADER, DELIMITER ',');
+
+          SELECT
+            COUNT(DISTINCT store) AS stores,
+            COUNT(*) AS purchase_lines,
+            SUM(order_units) AS order_units,
+            ROUND(SUM(order_cost_usd), 2) AS order_cost_usd,
+            COUNT(*) FILTER (WHERE demand_signal = 'rising') AS rising_lines
+          FROM supply_plan;
+        fetchType: NONE
+
+      - id: build_totals
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          purchase_order.csv: "{{ outputs.build_plan.outputFiles['purchase_order.csv'] }}"
+        sql: |
+          SELECT
+            COUNT(DISTINCT store) AS stores,
+            COUNT(*) AS purchase_lines,
+            SUM(order_units) AS order_units,
+            ROUND(SUM(order_cost_usd), 2) AS order_cost_usd,
+            COUNT(*) FILTER (WHERE demand_signal = 'rising') AS rising_lines
+          FROM read_csv_auto('{{ workingDir }}/purchase_order.csv')
+        fetchType: FETCH_ONE
+
+      - id: stores_to_plan
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          store_summary.csv: "{{ outputs.build_plan.outputFiles['store_summary.csv'] }}"
+        sql: |
+          SELECT store
+          FROM read_csv_auto('{{ workingDir }}/store_summary.csv')
+          ORDER BY store
+        fetchType: FETCH
+
+      - id: store_purchase_lists
+        type: io.kestra.plugin.core.flow.Loop
+        values: "{{ outputs.stores_to_plan.rows | jq('.[].store') }}"
+        tasks:
+          - id: store_list
+            type: io.kestra.plugin.jdbc.duckdb.Queries
+            inputFiles:
+              purchase_order.csv: "{{ outputs.build_plan.outputFiles['purchase_order.csv'] }}"
+            sql: |
+              COPY (
+                SELECT
+                  supply_id, supply, supply_class, product, units_sold, change_pct,
+                  order_units, unit_cost_usd, order_cost_usd, demand_signal
+                FROM read_csv_auto('{{ workingDir }}/purchase_order.csv')
+                WHERE store = '{{ item.value }}'
+                ORDER BY supply_class, supply, product
+              ) TO '{{ workingDir }}/{{ item.value }}_purchase_list.csv' (HEADER, DELIMITER ',');
+
+      - id: store_summary_rows
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          store_summary.csv: "{{ outputs.build_plan.outputFiles['store_summary.csv'] }}"
+        sql: |
+          SELECT * FROM read_csv_auto('{{ workingDir }}/store_summary.csv')
+          ORDER BY order_cost_usd DESC
+        fetchType: FETCH
+
+      - id: rising_rows
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          purchase_order.csv: "{{ outputs.build_plan.outputFiles['purchase_order.csv'] }}"
+        sql: |
+          SELECT store, product, supply, change_pct, order_units, demand_signal
+          FROM read_csv_auto('{{ workingDir }}/purchase_order.csv')
+          WHERE demand_signal = 'rising'
+          ORDER BY change_pct DESC, store, product
+          LIMIT 12
+        fetchType: FETCH
+
+      - id: quality_rows
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          quality_report.csv: "{{ outputs.quality_checks.outputFiles['quality_report.csv'] }}"
+        sql: |
+          SELECT * FROM read_csv_auto('{{ workingDir }}/quality_report.csv')
+        fetchType: FETCH
+
+      - id: write_report
+        type: io.kestra.plugin.core.storage.Write
+        extension: .md
+        content: |
+          # Jaffle Shop weekly supply close
+
+          Sales window ending **{{ outputs.plan_window.row.as_of_date }}**, using the previous **{{ inputs.lookback_days }}** days.
+          The purchase covers the next **{{ inputs.cover_days }}** days, plus **{{ inputs.safety_stock_pct }}%** safety stock.
+
+          ## Chain totals
+
+          - Stores with sales in the window: {{ outputs.build_totals.row.stores }}
+          - Purchase lines: {{ outputs.build_totals.row.purchase_lines }}
+          - Units to order: {{ outputs.build_totals.row.order_units }}
+          - Estimated supply cost: ${{ outputs.build_totals.row.order_cost_usd }}
+          - Lines where demand rose at least 15% versus the previous window: {{ outputs.build_totals.row.rising_lines }}
+
+          ## Store summary
+
+          | Store | Units to order | Estimated cost | Perishable units | Rising lines | Falling lines |
+          | --- | ---: | ---: | ---: | ---: | ---: |
+          {% for s in outputs.store_summary_rows.rows %}| {{ s.store }} | {{ s.order_units }} | ${{ s.order_cost_usd }} | {{ s.perishable_units }} | {{ s.rising_lines }} | {{ s.falling_lines }} |
+          {% endfor %}
+
+          ## Demand that rose at least 15%
+
+          | Store | Product | Supply | Change | Units to order |
+          | --- | --- | --- | ---: | ---: |
+          {% for r in outputs.rising_rows.rows %}| {{ r.store }} | {{ r.product }} | {{ r.supply }} | {{ r.change_pct }}% | {{ r.order_units }} |
+          {% endfor %}
+
+          ## Data quality
+
+          | Check | Status | Detail | Severity |
+          | --- | --- | --- | --- |
+          {% for q in outputs.quality_rows.rows %}| {{ q.check_name }} | {{ q.status }} | {{ q.detail }} | {{ q.severity }} |
+          {% endfor %}
+
+          Each bill-of-materials row is treated as one unit of that supply per item sold.
+          Customer names are not included.
+
+      - id: report_html
+        type: io.kestra.plugin.core.storage.Write
+        extension: .html
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <html xmlns="http://www.w3.org/1999/xhtml">
+          <head>
+            <title>Jaffle Shop weekly supply close</title>
+            <style type="text/css">
+              body { font-family: Helvetica, Arial, sans-serif; color: #1c2430; font-size: 11px; }
+              h1 { font-size: 20px; margin-bottom: 4px; }
+              h2 { font-size: 14px; margin-top: 16px; border-bottom: 1px solid #d5dbe3; padding-bottom: 3px; }
+              table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+              th, td { border: 1px solid #d5dbe3; padding: 4px 6px; text-align: left; }
+              th { background: #eef3f8; }
+              td.num, th.num { text-align: right; }
+              .note { color: #4b5563; margin-top: 12px; }
+            </style>
+          </head>
+          <body>
+            <h1>Jaffle Shop weekly supply close</h1>
+            <p>Sales window ending <strong>{{ outputs.plan_window.row.as_of_date }}</strong>, using the previous <strong>{{ inputs.lookback_days }}</strong> days.
+            The purchase covers the next <strong>{{ inputs.cover_days }}</strong> days, plus <strong>{{ inputs.safety_stock_pct }}%</strong> safety stock.</p>
+            <h2>Chain totals</h2>
+            <ul>
+              <li>Stores with sales in the window: {{ outputs.build_totals.row.stores }}</li>
+              <li>Purchase lines: {{ outputs.build_totals.row.purchase_lines }}</li>
+              <li>Units to order: {{ outputs.build_totals.row.order_units }}</li>
+              <li>Estimated supply cost: ${{ outputs.build_totals.row.order_cost_usd }}</li>
+              <li>Lines where demand rose at least 15% versus the previous window: {{ outputs.build_totals.row.rising_lines }}</li>
+            </ul>
+            <h2>Store summary</h2>
+            <table>
+              <tr><th>Store</th><th class="num">Units to order</th><th class="num">Estimated cost</th><th class="num">Perishable units</th><th class="num">Rising lines</th><th class="num">Falling lines</th></tr>
+              {% for s in outputs.store_summary_rows.rows %}
+              <tr><td>{{ s.store }}</td><td class="num">{{ s.order_units }}</td><td class="num">${{ s.order_cost_usd }}</td><td class="num">{{ s.perishable_units }}</td><td class="num">{{ s.rising_lines }}</td><td class="num">{{ s.falling_lines }}</td></tr>
+              {% endfor %}
+            </table>
+            <h2>Demand that rose at least 15%</h2>
+            <table>
+              <tr><th>Store</th><th>Product</th><th>Supply</th><th class="num">Change</th><th class="num">Units to order</th></tr>
+              {% for r in outputs.rising_rows.rows %}
+              <tr><td>{{ r.store }}</td><td>{{ r.product }}</td><td>{{ r.supply }}</td><td class="num">{{ r.change_pct }}%</td><td class="num">{{ r.order_units }}</td></tr>
+              {% endfor %}
+            </table>
+            <h2>Data quality</h2>
+            <table>
+              <tr><th>Check</th><th>Status</th><th>Detail</th><th>Severity</th></tr>
+              {% for q in outputs.quality_rows.rows %}
+              <tr><td>{{ q.check_name }}</td><td>{{ q.status }}</td><td>{{ q.detail }}</td><td>{{ q.severity }}</td></tr>
+              {% endfor %}
+            </table>
+            <p class="note">Each bill-of-materials row is treated as one unit of that supply per item sold. Customer names are not included.</p>
+          </body>
+          </html>
+
+      - id: report_pdf
+        type: io.kestra.plugin.pdfbox.document.FromHtml
+        from: "{{ outputs.report_html.uri }}"
+        pageSize: LETTER
+
+      - id: log_summary
+        type: io.kestra.plugin.core.log.Log
+        message: |
+          Supply close for the {{ inputs.lookback_days }} days ending {{ outputs.plan_window.row.as_of_date }}.
+          {{ outputs.build_totals.row.stores }} stores, {{ outputs.build_totals.row.purchase_lines }} purchase lines,
+          {{ outputs.build_totals.row.order_units }} units, estimated cost ${{ outputs.build_totals.row.order_cost_usd }}.
+          Quality warnings: {{ outputs.quality_counts.row.warnings }}.
+    else:
+      - id: stop_on_bad_data
+        type: io.kestra.plugin.core.execution.Fail
+        errorMessage: "Critical data-quality checks failed. See the quality report. No purchase plan was produced."
+
+outputs:
+  - id: quality_report
+    type: FILE
+    value: "{{ outputs.quality_checks.outputFiles['quality_report.csv'] }}"
+  - id: purchase_order
+    type: FILE
+    value: "{{ outputs.build_plan.outputFiles['purchase_order.csv'] }}"
+  - id: store_summary
+    type: FILE
+    value: "{{ outputs.build_plan.outputFiles['store_summary.csv'] }}"
+  - id: operations_report_html
+    type: FILE
+    value: "{{ outputs.report_html.uri }}"
+  - id: operations_report_pdf
+    type: FILE
+    value: "{{ outputs.report_pdf.uri }}"
+
+triggers:
+  - id: monday_supply_close
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 6 * * 1"
+    timezone: America/New_York
+    disabled: true

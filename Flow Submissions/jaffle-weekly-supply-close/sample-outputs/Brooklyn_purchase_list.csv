@@ -1,0 +1,66 @@
+supply_id,supply,supply_class,product,units_sold,change_pct,order_units,unit_cost_usd,order_cost_usd,demand_signal
+SUP-005,16oz compostable clear cup,packaging_or_stable,adele-ade,1439,4.6,414,0.13,53.82,steady
+SUP-005,16oz compostable clear cup,packaging_or_stable,chai and mighty,1444,-1.7,416,0.13,54.08,steady
+SUP-005,16oz compostable clear cup,packaging_or_stable,for richer or pourover ,1440,5.2,414,0.13,53.82,steady
+SUP-005,16oz compostable clear cup,packaging_or_stable,tangaroo,1401,0.3,403,0.13,52.39,steady
+SUP-005,16oz compostable clear cup,packaging_or_stable,vanilla ice,1398,-7.7,402,0.13,52.26,steady
+SUP-006,16oz compostable clear lid,packaging_or_stable,adele-ade,1439,4.6,414,0.04,16.56,steady
+SUP-006,16oz compostable clear lid,packaging_or_stable,chai and mighty,1444,-1.7,416,0.04,16.64,steady
+SUP-006,16oz compostable clear lid,packaging_or_stable,for richer or pourover ,1440,5.2,414,0.04,16.56,steady
+SUP-006,16oz compostable clear lid,packaging_or_stable,tangaroo,1401,0.3,403,0.04,16.12,steady
+SUP-006,16oz compostable clear lid,packaging_or_stable,vanilla ice,1398,-7.7,402,0.04,16.08,steady
+SUP-007,biodegradable straw,packaging_or_stable,adele-ade,1439,4.6,414,0.13,53.82,steady
+SUP-007,biodegradable straw,packaging_or_stable,chai and mighty,1444,-1.7,416,0.13,54.08,steady
+SUP-007,biodegradable straw,packaging_or_stable,for richer or pourover ,1440,5.2,414,0.13,53.82,steady
+SUP-007,biodegradable straw,packaging_or_stable,tangaroo,1401,0.3,403,0.13,52.39,steady
+SUP-007,biodegradable straw,packaging_or_stable,vanilla ice,1398,-7.7,402,0.13,52.26,steady
+SUP-001,compostable cutlery - knife,packaging_or_stable,doctor stew,538,-8.2,155,0.07,10.85,steady
+SUP-001,compostable cutlery - knife,packaging_or_stable,flame impala,568,13.4,164,0.07,11.48,steady
+SUP-001,compostable cutlery - knife,packaging_or_stable,mel-bun,595,3.8,172,0.07,12.04,steady
+SUP-001,compostable cutlery - knife,packaging_or_stable,nutellaphone who dis?,537,6.8,155,0.07,10.85,steady
+SUP-001,compostable cutlery - knife,packaging_or_stable,the krautback,565,5.8,163,0.07,11.41,steady
+SUP-002,cutlery - fork,packaging_or_stable,doctor stew,538,-8.2,155,0.07,10.85,steady
+SUP-002,cutlery - fork,packaging_or_stable,flame impala,568,13.4,164,0.07,11.48,steady
+SUP-002,cutlery - fork,packaging_or_stable,mel-bun,595,3.8,172,0.07,12.04,steady
+SUP-002,cutlery - fork,packaging_or_stable,nutellaphone who dis?,537,6.8,155,0.07,10.85,steady
+SUP-002,cutlery - fork,packaging_or_stable,the krautback,565,5.8,163,0.07,11.41,steady
+SUP-004,napkin,packaging_or_stable,doctor stew,538,-8.2,155,0.04,6.2,steady
+SUP-004,napkin,packaging_or_stable,flame impala,568,13.4,164,0.04,6.56,steady
+SUP-004,napkin,packaging_or_stable,mel-bun,595,3.8,172,0.04,6.88,steady
+SUP-004,napkin,packaging_or_stable,nutellaphone who dis?,537,6.8,155,0.04,6.2,steady
+SUP-004,napkin,packaging_or_stable,the krautback,565,5.8,163,0.04,6.52,steady
+SUP-003,serving boat,packaging_or_stable,doctor stew,538,-8.2,155,0.11,17.05,steady
+SUP-003,serving boat,packaging_or_stable,flame impala,568,13.4,164,0.11,18.04,steady
+SUP-003,serving boat,packaging_or_stable,mel-bun,595,3.8,172,0.11,18.92,steady
+SUP-003,serving boat,packaging_or_stable,nutellaphone who dis?,537,6.8,155,0.11,17.05,steady
+SUP-003,serving boat,packaging_or_stable,the krautback,565,5.8,163,0.11,17.93,steady
+SUP-012,banana,perishable,nutellaphone who dis?,537,6.8,155,0.13,20.15,steady
+SUP-013,beef stew,perishable,doctor stew,538,-8.2,155,1.69,261.95,steady
+SUP-009,bread,perishable,doctor stew,538,-8.2,155,0.33,51.15,steady
+SUP-009,bread,perishable,flame impala,568,13.4,164,0.33,54.12,steady
+SUP-009,bread,perishable,mel-bun,595,3.8,172,0.33,56.76,steady
+SUP-009,bread,perishable,nutellaphone who dis?,537,6.8,155,0.33,51.15,steady
+SUP-009,bread,perishable,the krautback,565,5.8,163,0.33,53.79,steady
+SUP-008,chai mix,perishable,chai and mighty,1444,-1.7,416,0.98,407.68,steady
+SUP-010,cheese,perishable,doctor stew,538,-8.2,155,0.2,31.0,steady
+SUP-010,cheese,perishable,flame impala,568,13.4,164,0.2,32.8,steady
+SUP-010,cheese,perishable,mel-bun,595,3.8,172,0.2,34.4,steady
+SUP-010,cheese,perishable,the krautback,565,5.8,163,0.2,32.6,steady
+SUP-026,coffee,perishable,for richer or pourover ,1440,5.2,414,0.52,215.28,steady
+SUP-026,coffee,perishable,vanilla ice,1398,-7.7,402,0.52,209.04,steady
+SUP-027,french vanilla syrup,perishable,vanilla ice,1398,-7.7,402,0.72,289.44,steady
+SUP-021,ghost pepper sauce,perishable,flame impala,568,13.4,164,0.2,32.8,steady
+SUP-015,house-pickled cabbage sauerkraut,perishable,the krautback,565,5.8,163,0.43,70.09,steady
+SUP-028,kiwi,perishable,adele-ade,1439,4.6,414,0.2,82.8,steady
+SUP-014,lamb and pork bratwurst,perishable,the krautback,565,5.8,163,2.34,381.42,steady
+SUP-029,lime,perishable,adele-ade,1439,4.6,414,0.13,53.82,steady
+SUP-022,mango,perishable,tangaroo,1401,0.3,403,0.32,128.96,steady
+SUP-019,melon,perishable,mel-bun,595,3.8,172,0.33,56.76,steady
+SUP-020,minced beef,perishable,mel-bun,595,3.8,172,1.24,213.28,steady
+SUP-016,mustard,perishable,the krautback,565,5.8,163,0.07,11.41,steady
+SUP-011,nutella,perishable,nutellaphone who dis?,537,6.8,155,0.46,71.3,steady
+SUP-024,oatmilk,perishable,chai and mighty,1444,-1.7,416,0.11,45.76,steady
+SUP-018,pineapple,perishable,flame impala,568,13.4,164,0.26,42.64,steady
+SUP-017,pulled pork,perishable,flame impala,568,13.4,164,2.15,352.6,steady
+SUP-023,tangerine,perishable,tangaroo,1401,0.3,403,0.2,80.6,steady
+SUP-025,whey protein,perishable,chai and mighty,1444,-1.7,416,0.36,149.76,steady
