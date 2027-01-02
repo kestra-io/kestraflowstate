@@ -1,0 +1,849 @@
+id: lotlock_recall
+namespace: ricoventures.lotlock
+description: |-
+  LotLock turns a supplier recall notice into location-specific removal lists.
+  It validates the notice and traceability data, follows ingredient lots through every finished product, and records persistent holds.
+  Duplicate notices do not create another hold. Invalid data is quarantined without changing the ledger.
+  The bundled data is a synthetic dataset by Rico Ventures.
+labels:
+  event: hackathon
+  project: lotlock
+  track: data-pipelines
+  dataset: personal
+inputs:
+- id: incident_id
+  type: STRING
+  defaults: REC-2027-001
+  description: 'Unique recall notice identifier: uppercase letters, digits and hyphens.'
+- id: lot_id
+  type: STRING
+  defaults: ING-PEANUT-A
+  description: Identifier of the recalled source lot.
+- id: severity
+  type: STRING
+  defaults: CLASS_I
+  description: CLASS_I, CLASS_II or CLASS_III.
+- id: reason
+  type: STRING
+  defaults: Undeclared allergen reported by supplier
+  description: Short reason, up to 160 characters.
+- id: scenario
+  type: SELECT
+  defaults: normal
+  description: Use a fault scenario to demonstrate the data-quality gate.
+  values:
+  - normal
+  - corrupt_data
+  - cyclic_lineage
+  - unknown_lot
+- id: fail_on_quarantine
+  type: BOOL
+  defaults: false
+  description: Fail the execution after saving quarantine evidence.
+- id: lots
+  type: JSON
+  defaults:
+  - lot_id: ING-PEANUT-A
+    name: Peanut spread batch A
+    product: Peanut spread
+    kind: ingredient
+  - lot_id: ING-PEANUT-B
+    name: Peanut spread batch B
+    product: Peanut spread
+    kind: ingredient
+  - lot_id: ING-OAT-A
+    name: Oat flakes batch A
+    product: Oat flakes
+    kind: ingredient
+  - lot_id: ING-OAT-B
+    name: Oat flakes batch B
+    product: Oat flakes
+    kind: ingredient
+  - lot_id: ING-APPLE-A
+    name: Apple puree batch A
+    product: Apple puree
+    kind: ingredient
+  - lot_id: ING-APPLE-B
+    name: Apple puree batch B
+    product: Apple puree
+    kind: ingredient
+  - lot_id: MID-FILL-A
+    name: Oat and peanut filling A
+    product: Oat and peanut filling
+    kind: intermediate
+  - lot_id: MID-FRUIT-A
+    name: Oat and apple mixture A
+    product: Oat and apple mixture
+    kind: intermediate
+  - lot_id: FIN-BAR-A
+    name: Peanut oat bars A
+    product: Peanut oat bars
+    kind: finished
+  - lot_id: FIN-CRISP-A
+    name: Apple oat crisps A
+    product: Apple oat crisps
+    kind: finished
+  - lot_id: FIN-BITES-A
+    name: Peanut apple bites A
+    product: Peanut apple bites
+    kind: finished
+  - lot_id: FIN-BOX-A
+    name: Snack boxes A
+    product: Snack boxes
+    kind: finished
+  - lot_id: MID-FILL-B
+    name: Oat and peanut filling B
+    product: Oat and peanut filling
+    kind: intermediate
+  - lot_id: MID-FRUIT-B
+    name: Oat and apple mixture B
+    product: Oat and apple mixture
+    kind: intermediate
+  - lot_id: FIN-BAR-B
+    name: Peanut oat bars B
+    product: Peanut oat bars
+    kind: finished
+  - lot_id: FIN-CRISP-B
+    name: Apple oat crisps B
+    product: Apple oat crisps
+    kind: finished
+  - lot_id: FIN-BITES-B
+    name: Peanut apple bites B
+    product: Peanut apple bites
+    kind: finished
+  - lot_id: FIN-BOX-B
+    name: Snack boxes B
+    product: Snack boxes
+    kind: finished
+  description: Lot catalog.
+- id: lineage
+  type: JSON
+  defaults:
+  - parent_lot: ING-PEANUT-A
+    child_lot: MID-FILL-A
+  - parent_lot: ING-OAT-A
+    child_lot: MID-FILL-A
+  - parent_lot: ING-OAT-A
+    child_lot: MID-FRUIT-A
+  - parent_lot: ING-APPLE-A
+    child_lot: MID-FRUIT-A
+  - parent_lot: MID-FILL-A
+    child_lot: FIN-BAR-A
+  - parent_lot: MID-FRUIT-A
+    child_lot: FIN-CRISP-A
+  - parent_lot: MID-FILL-A
+    child_lot: FIN-BITES-A
+  - parent_lot: MID-FRUIT-A
+    child_lot: FIN-BITES-A
+  - parent_lot: FIN-BAR-A
+    child_lot: FIN-BOX-A
+  - parent_lot: FIN-BITES-A
+    child_lot: FIN-BOX-A
+  - parent_lot: ING-PEANUT-B
+    child_lot: MID-FILL-B
+  - parent_lot: ING-OAT-B
+    child_lot: MID-FILL-B
+  - parent_lot: ING-OAT-B
+    child_lot: MID-FRUIT-B
+  - parent_lot: ING-APPLE-B
+    child_lot: MID-FRUIT-B
+  - parent_lot: MID-FILL-B
+    child_lot: FIN-BAR-B
+  - parent_lot: MID-FRUIT-B
+    child_lot: FIN-CRISP-B
+  - parent_lot: MID-FILL-B
+    child_lot: FIN-BITES-B
+  - parent_lot: MID-FRUIT-B
+    child_lot: FIN-BITES-B
+  - parent_lot: FIN-BAR-B
+    child_lot: FIN-BOX-B
+  - parent_lot: FIN-BITES-B
+    child_lot: FIN-BOX-B
+  description: Ingredient-to-product relationships.
+- id: inventory
+  type: JSON
+  defaults:
+  - record_id: INV-001
+    lot_id: ING-PEANUT-A
+    location: Central warehouse
+    on_hand: 14
+    shipped: 0
+    unit_cost_cents: 350
+  - record_id: INV-002
+    lot_id: ING-PEANUT-B
+    location: Central warehouse
+    on_hand: 37
+    shipped: 0
+    unit_cost_cents: 350
+  - record_id: INV-003
+    lot_id: ING-OAT-A
+    location: Central warehouse
+    on_hand: 13
+    shipped: 0
+    unit_cost_cents: 350
+  - record_id: INV-004
+    lot_id: ING-OAT-B
+    location: Central warehouse
+    on_hand: 8
+    shipped: 0
+    unit_cost_cents: 350
+  - record_id: INV-005
+    lot_id: ING-APPLE-A
+    location: Central warehouse
+    on_hand: 49
+    shipped: 0
+    unit_cost_cents: 350
+  - record_id: INV-006
+    lot_id: ING-APPLE-B
+    location: Central warehouse
+    on_hand: 28
+    shipped: 0
+    unit_cost_cents: 350
+  - record_id: INV-007
+    lot_id: MID-FILL-A
+    location: Central warehouse
+    on_hand: 58
+    shipped: 0
+    unit_cost_cents: 500
+  - record_id: INV-008
+    lot_id: MID-FRUIT-A
+    location: Central warehouse
+    on_hand: 33
+    shipped: 0
+    unit_cost_cents: 500
+  - record_id: INV-009
+    lot_id: FIN-BAR-A
+    location: Central warehouse
+    on_hand: 48
+    shipped: 25
+    unit_cost_cents: 800
+  - record_id: INV-010
+    lot_id: FIN-BAR-A
+    location: North pantry
+    on_hand: 19
+    shipped: 12
+    unit_cost_cents: 800
+  - record_id: INV-011
+    lot_id: FIN-BAR-A
+    location: East market
+    on_hand: 19
+    shipped: 11
+    unit_cost_cents: 800
+  - record_id: INV-012
+    lot_id: FIN-BAR-A
+    location: South pantry
+    on_hand: 46
+    shipped: 5
+    unit_cost_cents: 800
+  - record_id: INV-013
+    lot_id: FIN-CRISP-A
+    location: Central warehouse
+    on_hand: 25
+    shipped: 9
+    unit_cost_cents: 800
+  - record_id: INV-014
+    lot_id: FIN-CRISP-A
+    location: North pantry
+    on_hand: 51
+    shipped: 19
+    unit_cost_cents: 800
+  - record_id: INV-015
+    lot_id: FIN-CRISP-A
+    location: East market
+    on_hand: 12
+    shipped: 20
+    unit_cost_cents: 800
+  - record_id: INV-016
+    lot_id: FIN-CRISP-A
+    location: South pantry
+    on_hand: 50
+    shipped: 10
+    unit_cost_cents: 800
+  - record_id: INV-017
+    lot_id: FIN-BITES-A
+    location: Central warehouse
+    on_hand: 27
+    shipped: 2
+    unit_cost_cents: 800
+  - record_id: INV-018
+    lot_id: FIN-BITES-A
+    location: North pantry
+    on_hand: 24
+    shipped: 24
+    unit_cost_cents: 800
+  - record_id: INV-019
+    lot_id: FIN-BITES-A
+    location: East market
+    on_hand: 60
+    shipped: 20
+    unit_cost_cents: 800
+  - record_id: INV-020
+    lot_id: FIN-BITES-A
+    location: South pantry
+    on_hand: 24
+    shipped: 13
+    unit_cost_cents: 800
+  - record_id: INV-021
+    lot_id: FIN-BOX-A
+    location: Central warehouse
+    on_hand: 40
+    shipped: 7
+    unit_cost_cents: 800
+  - record_id: INV-022
+    lot_id: FIN-BOX-A
+    location: North pantry
+    on_hand: 18
+    shipped: 23
+    unit_cost_cents: 800
+  - record_id: INV-023
+    lot_id: FIN-BOX-A
+    location: East market
+    on_hand: 29
+    shipped: 11
+    unit_cost_cents: 800
+  - record_id: INV-024
+    lot_id: FIN-BOX-A
+    location: South pantry
+    on_hand: 22
+    shipped: 12
+    unit_cost_cents: 800
+  - record_id: INV-025
+    lot_id: MID-FILL-B
+    location: Central warehouse
+    on_hand: 37
+    shipped: 0
+    unit_cost_cents: 500
+  - record_id: INV-026
+    lot_id: MID-FRUIT-B
+    location: Central warehouse
+    on_hand: 32
+    shipped: 0
+    unit_cost_cents: 500
+  - record_id: INV-027
+    lot_id: FIN-BAR-B
+    location: Central warehouse
+    on_hand: 18
+    shipped: 25
+    unit_cost_cents: 800
+  - record_id: INV-028
+    lot_id: FIN-BAR-B
+    location: North pantry
+    on_hand: 37
+    shipped: 11
+    unit_cost_cents: 800
+  - record_id: INV-029
+    lot_id: FIN-BAR-B
+    location: East market
+    on_hand: 55
+    shipped: 25
+    unit_cost_cents: 800
+  - record_id: INV-030
+    lot_id: FIN-BAR-B
+    location: South pantry
+    on_hand: 28
+    shipped: 19
+    unit_cost_cents: 800
+  - record_id: INV-031
+    lot_id: FIN-CRISP-B
+    location: Central warehouse
+    on_hand: 15
+    shipped: 24
+    unit_cost_cents: 800
+  - record_id: INV-032
+    lot_id: FIN-CRISP-B
+    location: North pantry
+    on_hand: 20
+    shipped: 24
+    unit_cost_cents: 800
+  - record_id: INV-033
+    lot_id: FIN-CRISP-B
+    location: East market
+    on_hand: 11
+    shipped: 10
+    unit_cost_cents: 800
+  - record_id: INV-034
+    lot_id: FIN-CRISP-B
+    location: South pantry
+    on_hand: 38
+    shipped: 8
+    unit_cost_cents: 800
+  - record_id: INV-035
+    lot_id: FIN-BITES-B
+    location: Central warehouse
+    on_hand: 41
+    shipped: 3
+    unit_cost_cents: 800
+  - record_id: INV-036
+    lot_id: FIN-BITES-B
+    location: North pantry
+    on_hand: 25
+    shipped: 24
+    unit_cost_cents: 800
+  - record_id: INV-037
+    lot_id: FIN-BITES-B
+    location: East market
+    on_hand: 34
+    shipped: 12
+    unit_cost_cents: 800
+  - record_id: INV-038
+    lot_id: FIN-BITES-B
+    location: South pantry
+    on_hand: 44
+    shipped: 2
+    unit_cost_cents: 800
+  - record_id: INV-039
+    lot_id: FIN-BOX-B
+    location: Central warehouse
+    on_hand: 56
+    shipped: 5
+    unit_cost_cents: 800
+  - record_id: INV-040
+    lot_id: FIN-BOX-B
+    location: North pantry
+    on_hand: 25
+    shipped: 18
+    unit_cost_cents: 800
+  - record_id: INV-041
+    lot_id: FIN-BOX-B
+    location: East market
+    on_hand: 12
+    shipped: 2
+    unit_cost_cents: 800
+  - record_id: INV-042
+    lot_id: FIN-BOX-B
+    location: South pantry
+    on_hand: 59
+    shipped: 20
+    unit_cost_cents: 800
+  description: Inventory by lot and location.
+concurrency:
+  limit: 1
+  behavior: QUEUE
+  queueLimit: 100
+outputs:
+- id: status
+  type: STRING
+  value: '{{ (outputs.held_status.value ?? outputs.validate.outputs[0].row.decision ?? ''FAILED'') }}'
+  required: true
+- id: issues
+  type: STRING
+  value: '{{ outputs.validate.outputs[0].row.issues ?? ''Execution failed before validation.'' }}'
+  required: true
+- id: held_units
+  type: INT
+  value: '{{ outputs.trace.outputs[0].row.held_units ?? 0 }}'
+  required: true
+- id: shipped_units
+  type: INT
+  value: '{{ outputs.trace.outputs[0].row.shipped_units ?? 0 }}'
+  required: true
+- id: report
+  type: FILE
+  value: '{{ outputs.render_report.outputFiles[''incident_report.html''] ?? null }}'
+  required: false
+- id: removals
+  type: FILE
+  value: '{{ outputs.trace.outputFiles[''removals.csv''] ?? null }}'
+  required: false
+- id: inventory_status
+  type: FILE
+  value: '{{ outputs.trace.outputFiles[''inventory_status.csv''] ?? null }}'
+  required: false
+- id: replacements
+  type: FILE
+  value: '{{ outputs.trace.outputFiles[''replacements.csv''] ?? null }}'
+  required: false
+- id: quarantine
+  type: FILE
+  value: '{{ outputs.quarantine_evidence.outputFiles[''quarantine.csv''] ?? null }}'
+  required: false
+triggers:
+- id: supplier_webhook
+  type: io.kestra.plugin.core.trigger.Webhook
+  key: lotlock-local-demo
+  description: Local demo webhook. Replace this key with a secret before exposing Kestra to other machines.
+  inputs:
+    incident_id: '{{ trigger.body.incident_id ?? '''' }}'
+    lot_id: '{{ trigger.body.lot_id ?? '''' }}'
+    severity: '{{ trigger.body.severity ?? '''' }}'
+    reason: '{{ trigger.body.reason ?? '''' }}'
+    scenario: normal
+tasks:
+- id: ingest
+  type: io.kestra.plugin.core.flow.Parallel
+  tasks:
+  - id: load_lots
+    type: io.kestra.plugin.core.storage.Write
+    extension: .json
+    content: '{{ inputs.lots | toJson }}'
+  - id: load_lineage
+    type: io.kestra.plugin.core.storage.Write
+    extension: .json
+    content: '{{ inputs.lineage | toJson }}'
+  - id: load_inventory
+    type: io.kestra.plugin.core.storage.Write
+    extension: .json
+    content: '{{ inputs.inventory | toJson }}'
+  - id: load_notice
+    type: io.kestra.plugin.core.storage.Write
+    extension: .json
+    content: '[{{ {''incident_id'': inputs.incident_id, ''lot_id'': inputs.lot_id, ''severity'': inputs.severity, ''reason'': inputs.reason, ''scenario'':
+      inputs.scenario} | toJson }}]'
+  - id: load_ledger
+    type: io.kestra.plugin.core.storage.Write
+    extension: .json
+    content: '{{ (kv(''lotlock_ledger'', errorOnMissing=false) ?? []) | toJson }}'
+- id: validate
+  type: io.kestra.plugin.jdbc.duckdb.Queries
+  sql: |
+    CREATE TABLE lots AS SELECT * FROM read_json('lots.json', format='array', columns={lot_id:'VARCHAR', name:'VARCHAR', product:'VARCHAR', kind:'VARCHAR'});
+    CREATE TABLE lineage AS SELECT * FROM read_json('lineage.json', format='array', columns={parent_lot:'VARCHAR', child_lot:'VARCHAR'});
+    CREATE TABLE inventory AS SELECT * FROM read_json('inventory.json', format='array', columns={record_id:'VARCHAR', lot_id:'VARCHAR', location:'VARCHAR', on_hand:'VARCHAR', shipped:'VARCHAR', unit_cost_cents:'VARCHAR'});
+    CREATE TABLE notice AS SELECT * FROM read_json('notice.json', format='array', columns={incident_id:'VARCHAR', lot_id:'VARCHAR', severity:'VARCHAR', reason:'VARCHAR', scenario:'VARCHAR'});
+    CREATE TABLE prior AS SELECT * FROM read_json('ledger.json', format='array', columns={incident_id:'VARCHAR', lot_id:'VARCHAR', severity:'VARCHAR', reason:'VARCHAR', status:'VARCHAR', held_units:'BIGINT', shipped_units:'BIGINT', recovered_units:'BIGINT', affected_lots:'VARCHAR[]', execution_id:'VARCHAR'});
+
+    UPDATE inventory SET on_hand='-5' WHERE record_id='INV-001' AND (SELECT scenario FROM notice)='corrupt_data';
+    INSERT INTO lineage SELECT 'FIN-BOX-A', 'ING-PEANUT-A' WHERE (SELECT scenario FROM notice)='cyclic_lineage';
+    UPDATE notice SET lot_id='ING-UNKNOWN' WHERE (SELECT scenario FROM notice)='unknown_lot';
+
+    CREATE TABLE checks AS
+    SELECT 'empty_dataset' AS issue, (CASE WHEN (SELECT count(*) FROM lots)=0 OR (SELECT count(*) FROM inventory)=0 THEN 1 ELSE 0 END)::INTEGER AS problems
+    UNION ALL SELECT 'invalid_notice', count(*)::INTEGER FROM notice
+     WHERE NOT coalesce(regexp_full_match(incident_id, '[A-Z0-9][A-Z0-9-]{2,39}'), false)
+        OR NOT coalesce(regexp_full_match(lot_id, '[A-Z0-9][A-Z0-9-]{2,39}'), false)
+        OR NOT coalesce(severity IN ('CLASS_I','CLASS_II','CLASS_III'), false)
+        OR NOT coalesce(regexp_full_match(reason, '[A-Za-z0-9 .,:-]{1,160}'), false)
+    UNION ALL SELECT 'invalid_lot', count(*)::INTEGER FROM lots
+     WHERE NOT coalesce(regexp_full_match(lot_id, '[A-Z0-9][A-Z0-9-]{2,39}'), false)
+        OR NOT coalesce(regexp_full_match(name, '[A-Za-z0-9 .()-]{1,80}'), false)
+        OR NOT coalesce(regexp_full_match(product, '[A-Za-z0-9 .()-]{1,80}'), false)
+        OR NOT coalesce(kind IN ('ingredient','intermediate','finished'), false)
+    UNION ALL SELECT 'duplicate_lot', (count(*)-count(DISTINCT lot_id))::INTEGER FROM lots
+    UNION ALL SELECT 'unknown_recalled_lot', count(*)::INTEGER FROM notice n WHERE NOT EXISTS (SELECT 1 FROM lots l WHERE l.lot_id=n.lot_id)
+    UNION ALL SELECT 'orphan_lineage', count(*)::INTEGER FROM lineage e
+     WHERE NOT EXISTS (SELECT 1 FROM lots l WHERE l.lot_id=e.parent_lot)
+        OR NOT EXISTS (SELECT 1 FROM lots l WHERE l.lot_id=e.child_lot)
+    UNION ALL SELECT 'duplicate_lineage', (count(*)-count(DISTINCT struct_pack(p:=parent_lot,c:=child_lot)))::INTEGER FROM lineage
+    UNION ALL SELECT 'invalid_inventory', count(*)::INTEGER FROM inventory i
+     WHERE NOT coalesce(regexp_full_match(record_id, '[A-Z0-9][A-Z0-9-]{2,39}'), false)
+        OR NOT coalesce(regexp_full_match(location, '[A-Za-z0-9 .()-]{1,80}'), false)
+        OR NOT coalesce(regexp_full_match(on_hand, '[0-9]{1,7}'), false)
+        OR NOT coalesce(regexp_full_match(shipped, '[0-9]{1,7}'), false)
+        OR NOT coalesce(regexp_full_match(unit_cost_cents, '[0-9]{1,7}'), false)
+        OR NOT EXISTS (SELECT 1 FROM lots l WHERE l.lot_id=i.lot_id)
+    UNION ALL SELECT 'duplicate_inventory', (count(*)-count(DISTINCT record_id))::INTEGER FROM inventory;
+
+    CREATE TABLE reachable AS
+    WITH RECURSIVE walk(root, node, depth) AS (
+     SELECT parent_lot, child_lot, 1 FROM lineage
+     UNION
+     SELECT w.root, e.child_lot, w.depth+1
+     FROM walk w JOIN lineage e ON e.parent_lot=w.node
+     WHERE w.depth < 100
+    )
+    SELECT DISTINCT root,node FROM walk;
+
+    INSERT INTO checks SELECT 'cyclic_lineage', count(*)::INTEGER FROM reachable WHERE root=node;
+    INSERT INTO checks SELECT 'lineage_too_deep', (CASE WHEN (SELECT count(*) FROM lineage)>0 AND EXISTS (
+     WITH RECURSIVE w(node,depth) AS (
+       SELECT child_lot,1 FROM lineage
+       UNION
+       SELECT e.child_lot,w.depth+1 FROM w JOIN lineage e ON e.parent_lot=w.node WHERE w.depth<100
+     ) SELECT 1 FROM w WHERE depth>=100
+    ) THEN 1 ELSE 0 END)::INTEGER;
+
+    CREATE TABLE decision AS
+    SELECT
+     CASE
+      WHEN (SELECT sum(problems) FROM checks)>0 THEN 'QUARANTINED'
+      WHEN EXISTS (SELECT 1 FROM prior p, notice n WHERE p.incident_id=n.incident_id AND (p.lot_id<>n.lot_id OR p.severity<>n.severity OR p.reason<>n.reason)) THEN 'QUARANTINED'
+      WHEN EXISTS (SELECT 1 FROM prior p, notice n WHERE p.incident_id=n.incident_id) THEN 'DUPLICATE'
+      ELSE 'NEW'
+     END AS decision;
+
+    INSERT INTO checks
+    SELECT 'conflicting_incident_id', count(*)::INTEGER FROM prior p, notice n
+    WHERE p.incident_id=n.incident_id AND (p.lot_id<>n.lot_id OR p.severity<>n.severity OR p.reason<>n.reason);
+
+    SELECT
+     (SELECT decision FROM decision) AS decision,
+     (SELECT coalesce(sum(problems),0) FROM checks)::INTEGER AS problems,
+     (SELECT coalesce(string_agg(issue || ' (' || problems || ')', ', ' ORDER BY issue),'none') FROM checks WHERE problems>0) AS issues,
+     (SELECT incident_id FROM notice) AS incident_id,
+     (SELECT lot_id FROM notice) AS lot_id,
+     (SELECT count(*) FROM checks)::INTEGER AS checks_run;
+  fetchType: FETCH_ONE
+  outputDbFile: true
+  retry:
+    type: constant
+    interval: PT2S
+    maxAttempts: 2
+  inputFiles:
+    lots.json: '{{ outputs.load_lots.uri }}'
+    lineage.json: '{{ outputs.load_lineage.uri }}'
+    inventory.json: '{{ outputs.load_inventory.uri }}'
+    notice.json: '{{ outputs.load_notice.uri }}'
+    ledger.json: '{{ outputs.load_ledger.uri }}'
+- id: route
+  type: io.kestra.plugin.core.flow.Switch
+  value: '{{ outputs.validate.outputs[0].row.decision }}'
+  cases:
+    NEW:
+    - id: trace
+      type: io.kestra.plugin.jdbc.duckdb.Queries
+      sql: |
+        CREATE TABLE affected AS
+        SELECT l.*,
+         CASE WHEN l.lot_id=n.lot_id THEN 0 ELSE (
+           WITH RECURSIVE w(node,depth) AS (
+             SELECT n.lot_id,0
+             UNION
+             SELECT e.child_lot,w.depth+1 FROM w JOIN lineage e ON e.parent_lot=w.node WHERE w.depth<100
+           ) SELECT min(depth)::INTEGER FROM w WHERE node=l.lot_id
+         ) END AS depth
+        FROM lots l, notice n
+        WHERE l.lot_id=n.lot_id OR EXISTS (SELECT 1 FROM reachable r WHERE r.root=n.lot_id AND r.node=l.lot_id);
+
+        CREATE TABLE stock AS
+        SELECT i.record_id, i.lot_id, l.name, l.product, l.kind, i.location,
+         i.on_hand::INTEGER AS on_hand, i.shipped::INTEGER AS shipped, i.unit_cost_cents::INTEGER AS unit_cost_cents,
+         (a.lot_id IS NOT NULL) AS affected
+        FROM inventory i JOIN lots l USING(lot_id)
+        LEFT JOIN affected a ON a.lot_id=i.lot_id;
+
+        CREATE TABLE other_holds AS
+        SELECT DISTINCT unnest(affected_lots) AS lot_id FROM prior WHERE status='OPEN';
+
+        CREATE TABLE removals AS
+        SELECT n.incident_id, s.location, s.record_id, s.lot_id, s.name, s.on_hand AS units_to_remove,
+         s.shipped AS units_already_shipped, round(s.on_hand*s.unit_cost_cents/100.0,2) AS on_hand_value_usd,
+         CASE n.severity WHEN 'CLASS_I' THEN 'Remove immediately' WHEN 'CLASS_II' THEN 'Remove within 24 hours' ELSE 'Remove within 72 hours' END AS action
+        FROM stock s, notice n WHERE s.affected;
+
+        CREATE TABLE locations AS
+        SELECT location,
+         sum(on_hand) FILTER (WHERE affected)::INTEGER AS held_units,
+         sum(shipped) FILTER (WHERE affected)::INTEGER AS shipped_units,
+         coalesce(sum(on_hand) FILTER (WHERE NOT affected AND lot_id NOT IN (SELECT lot_id FROM other_holds)),0)::INTEGER AS safe_units
+        FROM stock GROUP BY location HAVING count(*) FILTER (WHERE affected)>0;
+
+        CREATE TABLE replacements AS
+        SELECT needs.location, needs.product, needs.needed,
+         coalesce(list(DISTINCT s.lot_id ORDER BY s.lot_id) FILTER (WHERE s.lot_id IS NOT NULL), []) AS replacement_lots,
+         coalesce(sum(s.on_hand),0)::INTEGER AS replacement_units
+        FROM (
+         SELECT location, product, sum(on_hand)::INTEGER AS needed FROM stock
+         WHERE affected AND kind='finished' GROUP BY location,product
+        ) needs
+        LEFT JOIN stock s ON s.location=needs.location AND s.product=needs.product AND NOT s.affected
+         AND s.lot_id NOT IN (SELECT lot_id FROM other_holds) AND s.on_hand>0
+        GROUP BY needs.location,needs.product,needs.needed;
+
+        CREATE TABLE broad AS
+        SELECT coalesce(sum(on_hand),0)::INTEGER AS units FROM stock
+        WHERE product IN (SELECT product FROM affected);
+
+        COPY (SELECT * FROM removals ORDER BY location,record_id) TO 'removals.csv' (HEADER, DELIMITER ',');
+        COPY (SELECT location, lot_id, name, on_hand, shipped,
+         CASE WHEN lot_id IN (SELECT lot_id FROM other_holds) THEN 'HELD_BY_ANOTHER_RECALL'
+              WHEN affected THEN 'HOLD' ELSE 'AVAILABLE' END AS status
+         FROM stock ORDER BY location,lot_id) TO 'inventory_status.csv' (HEADER, DELIMITER ',');
+        COPY (SELECT location, product, needed, array_to_string(replacement_lots,' ') AS replacement_lots, replacement_units
+         FROM replacements ORDER BY location,product) TO 'replacements.csv' (HEADER, DELIMITER ',');
+
+        SELECT
+         (SELECT count(*) FROM affected)::INTEGER AS affected_lots,
+         (SELECT coalesce(sum(on_hand),0) FROM stock WHERE affected)::INTEGER AS held_units,
+         (SELECT coalesce(sum(shipped),0) FROM stock WHERE affected)::INTEGER AS shipped_units,
+         (SELECT coalesce(sum(on_hand),0) FROM stock WHERE NOT affected AND lot_id NOT IN (SELECT lot_id FROM other_holds))::INTEGER AS safe_units,
+         (SELECT units FROM broad) AS broad_recall_units,
+         (SELECT round(coalesce(sum(on_hand*unit_cost_cents),0)/100.0,2)::VARCHAR FROM stock WHERE affected) AS held_value_usd,
+         (SELECT count(*) FROM locations)::INTEGER AS location_count,
+         (SELECT coalesce(to_json(list(location ORDER BY location))::VARCHAR,'[]') FROM locations) AS locations_json,
+         (SELECT coalesce(to_json(list(lot_id ORDER BY lot_id))::VARCHAR,'[]') FROM affected) AS affected_json;
+      fetchType: FETCH_ONE
+      outputDbFile: true
+      retry:
+        type: constant
+        interval: PT2S
+        maxAttempts: 2
+      databaseUri: '{{ outputs.validate.databaseUri }}'
+    - id: prepare
+      type: io.kestra.plugin.core.flow.Parallel
+      tasks:
+      - id: render_report
+        type: io.kestra.plugin.jdbc.duckdb.Queries
+        sql: |
+          CREATE TABLE report_summary AS
+          SELECT n.*,
+           (SELECT count(*) FROM affected)::INTEGER AS affected_lots,
+           (SELECT coalesce(sum(on_hand),0) FROM stock WHERE affected)::INTEGER AS held_units,
+           (SELECT coalesce(sum(shipped),0) FROM stock WHERE affected)::INTEGER AS shipped_units,
+           (SELECT coalesce(sum(on_hand),0) FROM stock WHERE NOT affected AND lot_id NOT IN (SELECT lot_id FROM other_holds))::INTEGER AS safe_units,
+           (SELECT units FROM broad) AS broad_units,
+           (SELECT round(coalesce(sum(on_hand*unit_cost_cents),0)/100.0,2) FROM stock WHERE affected)::VARCHAR AS held_value
+          FROM notice n;
+
+          CREATE TABLE report AS
+          SELECT
+           '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+           || '<title>LotLock incident ' || s.incident_id || '</title><style>'
+           || 'body{font-family:Arial,sans-serif;color:#17212b;background:#f5f6f4;margin:0}main{max-width:1080px;margin:auto;padding:32px 24px}'
+           || 'header{border-bottom:3px solid #9e2a2b;padding-bottom:18px}.brand{font-weight:700;letter-spacing:.08em;color:#9e2a2b}'
+           || 'h1{font-size:34px;margin:10px 0}h2{font-size:21px;margin:32px 0 12px}p{line-height:1.5}'
+           || '.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0}.card{background:white;border:1px solid #d9dedb;padding:16px;border-radius:6px}'
+           || '.card b{display:block;font-size:30px;margin-bottom:6px}.card span{color:#46515b;font-size:14px}'
+           || 'table{width:100%;border-collapse:collapse;background:white;font-size:14px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #e0e4e1}th{background:#e9eeeb}'
+           || 'footer{margin-top:28px;color:#52606b;font-size:13px}@media(max-width:700px){.cards{grid-template-columns:repeat(2,1fr)}table{display:block;overflow:auto}}'
+           || '</style></head><body><main><header><div class="brand">LOTLOCK / RECALL RESPONSE</div>'
+           || '<h1>Hold issued for ' || s.lot_id || '</h1><p>' || s.incident_id || ' | ' || replace(s.severity,'_',' ') || ' | ' || s.reason || '</p></header>'
+           || '<section class="cards">'
+           || '<div class="card"><b>' || s.held_units || '</b><span>Units on hand to remove</span></div>'
+           || '<div class="card"><b>' || s.shipped_units || '</b><span>Units already shipped</span></div>'
+           || '<div class="card"><b>' || s.affected_lots || '</b><span>Affected lots, including source</span></div>'
+           || '<div class="card"><b>' || (s.broad_units-s.held_units) || '</b><span>Same-product units spared by lot tracing</span></div>'
+           || '</section><p>On-hand value affected: $' || s.held_value || '. Units currently available across the network: ' || s.safe_units
+           || '. A product-wide withdrawal would have held ' || s.broad_units || ' units before excluding any other active recalls.</p>'
+           || '<h2>Actions by location</h2><table><tr><th>Location</th><th>Remove now</th><th>Trace shipments</th><th>Available units</th></tr>'
+           || coalesce((SELECT string_agg('<tr><td>' || location || '</td><td>' || held_units || '</td><td>' || shipped_units || '</td><td>' || safe_units || '</td></tr>','' ORDER BY held_units DESC,location) FROM locations),'')
+           || '</table><h2>Affected product chain</h2><table><tr><th>Lot</th><th>Item</th><th>Type</th><th>Steps from recalled lot</th></tr>'
+           || (SELECT string_agg('<tr><td>' || lot_id || '</td><td>' || name || '</td><td>' || kind || '</td><td>' || depth || '</td></tr>','' ORDER BY depth,lot_id) FROM affected)
+           || '</table><h2>Available replacements at the same location</h2><table><tr><th>Location</th><th>Product</th><th>Units removed</th><th>Available replacement lots</th><th>Replacement units</th></tr>'
+           || coalesce((SELECT string_agg('<tr><td>' || location || '</td><td>' || product || '</td><td>' || needed || '</td><td>'
+           || CASE WHEN len(replacement_lots)=0 THEN 'None' ELSE array_to_string(replacement_lots,', ') END || '</td><td>' || replacement_units || '</td></tr>','' ORDER BY location,product) FROM replacements),'')
+           || '</table><footer>LotLock by Rico Ventures. Execution ' || '{{ execution.id }}'
+           || '. This report coordinates physical removal; staff must still remove the listed stock. The bundled dataset is synthetic.</footer></main></body></html>' AS html
+          FROM report_summary s;
+
+          COPY (SELECT html FROM report) TO 'incident_report.html' (FORMAT csv, HEADER false, QUOTE '', ESCAPE '', DELIMITER '\t', COMPRESSION 'uncompressed');
+
+          SELECT (
+           SELECT coalesce(to_json(list(p ORDER BY p.incident_id))::VARCHAR,'[]')
+           FROM (
+             SELECT * FROM prior
+             UNION ALL
+             SELECT s.incident_id, s.lot_id, s.severity, s.reason, 'OPEN', s.held_units::BIGINT, s.shipped_units::BIGINT, 0::BIGINT,
+                    (SELECT list(lot_id ORDER BY lot_id) FROM affected), '{{ execution.id }}'
+             FROM report_summary s
+           ) p
+          ) AS ledger_json;
+        fetchType: FETCH_ONE
+        outputDbFile: false
+        retry:
+          type: constant
+          interval: PT2S
+          maxAttempts: 2
+        databaseUri: '{{ outputs.trace.databaseUri }}'
+      - id: group_locations
+        type: io.kestra.plugin.jdbc.duckdb.Queries
+        sql: |2
+
+          SELECT coalesce(to_json(list(x ORDER BY x.location))::VARCHAR,'[]') AS location_payloads
+          FROM (
+           SELECT location, list(struct_pack(
+             incident_id := incident_id, location := location, record_id := record_id, lot_id := lot_id,
+             name := name, units_to_remove := units_to_remove, units_already_shipped := units_already_shipped,
+             on_hand_value_usd := on_hand_value_usd, action := action
+           ) ORDER BY record_id) AS rows
+           FROM removals GROUP BY location
+          ) x;
+        fetchType: FETCH_ONE
+        outputDbFile: false
+        retry:
+          type: constant
+          interval: PT2S
+          maxAttempts: 2
+        databaseUri: '{{ outputs.trace.databaseUri }}'
+    - id: location_manifests
+      type: io.kestra.plugin.core.flow.Loop
+      values: '{{ outputs.group_locations.outputs[0].row.location_payloads }}'
+      parseValues: true
+      concurrencyLimit: 4
+      tasks:
+      - id: create_manifest
+        type: io.kestra.plugin.core.flow.Subflow
+        namespace: '{{ flow.namespace }}'
+        flowId: lotlock_location_manifest
+        wait: true
+        transmitFailed: true
+        inputs:
+          rows: '{{ item.value.rows | toJson }}'
+    - id: save_hold
+      type: io.kestra.plugin.core.kv.Set
+      key: lotlock_ledger
+      kvType: JSON
+      kvDescription: LotLock recall ledger. Written after all removal lists and the incident report are ready.
+      value: '{{ outputs.render_report.outputs[0].row.ledger_json }}'
+    - id: publish_metrics
+      type: io.kestra.plugin.core.metric.Publish
+      metrics:
+      - type: counter
+        name: lotlock.holds
+        value: 1
+      - type: gauge
+        name: lotlock.held_units
+        value: '{{ outputs.trace.outputs[0].row.held_units }}'
+    - id: held_status
+      type: io.kestra.plugin.core.debug.Return
+      format: HELD
+    - id: hold_issued
+      type: io.kestra.plugin.core.log.Log
+      level: INFO
+      message: 'HOLD: {{ outputs.trace.outputs[0].row.held_units }} units across {{ outputs.trace.outputs[0].row.location_count }} locations;
+        {{ outputs.trace.outputs[0].row.shipped_units }} shipped units need tracing.'
+    DUPLICATE:
+    - id: duplicate_record
+      type: io.kestra.plugin.core.storage.Write
+      extension: .json
+      content: '{{ {"status": "DUPLICATE", "incident_id": outputs.validate.outputs[0].row.incident_id, "message": "Already processed; existing
+        holds are unchanged."} | toJson }}'
+    - id: duplicate_notice
+      type: io.kestra.plugin.core.log.Log
+      level: INFO
+      message: Duplicate notice {{ outputs.validate.outputs[0].row.incident_id }}. Existing holds are unchanged.
+    QUARANTINED:
+    - id: save_quarantine
+      type: io.kestra.plugin.core.flow.Sequential
+      tasks:
+      - id: quarantine_evidence
+        type: io.kestra.plugin.jdbc.duckdb.Queries
+        sql: |
+          COPY (
+           SELECT 'notice' AS dataset, to_json(n)::VARCHAR AS record FROM notice n
+           UNION ALL SELECT 'check', to_json(c)::VARCHAR FROM checks c WHERE problems>0
+           UNION ALL SELECT 'inventory', to_json(i)::VARCHAR FROM inventory i
+           UNION ALL SELECT 'lineage', to_json(e)::VARCHAR FROM lineage e
+           UNION ALL SELECT 'lots', to_json(l)::VARCHAR FROM lots l
+           ) TO 'quarantine.csv' (HEADER, DELIMITER ',');
+           SELECT count(*)::INTEGER AS failed_checks FROM checks WHERE problems>0;
+        fetchType: FETCH_ONE
+        outputDbFile: false
+        retry:
+          type: constant
+          interval: PT2S
+          maxAttempts: 2
+        databaseUri: '{{ outputs.validate.databaseUri }}'
+      - id: quarantine_notice
+        type: io.kestra.plugin.core.log.Log
+        level: WARN
+        message: 'QUARANTINED: {{ outputs.validate.outputs[0].row.issues }}. The recall ledger was not changed.'
+      - id: strict_gate
+        type: io.kestra.plugin.core.execution.Fail
+        condition: '{{ inputs.fail_on_quarantine }}'
+        errorMessage: 'Recall data quarantined: {{ outputs.validate.outputs[0].row.issues }}'
+  defaults:
+  - id: unknown_decision
+    type: io.kestra.plugin.core.execution.Fail
+    errorMessage: Unknown recall decision.
+- id: finish
+  type: io.kestra.plugin.core.debug.Return
+  format: '{{ outputs.validate.outputs[0].row.decision }}'
+errors:
+- id: recall_error
+  type: io.kestra.plugin.core.log.Log
+  level: ERROR
+  message: LotLock flow {{ flow.id }} failed in execution {{ execution.id }}. Check the failed task before retrying.
+- id: recall_failure_record
+  type: io.kestra.plugin.core.storage.Write
+  extension: .json
+  content: '{{ {"flow": flow.id, "execution": execution.id, "status": "FAILED"} | toJson }}'

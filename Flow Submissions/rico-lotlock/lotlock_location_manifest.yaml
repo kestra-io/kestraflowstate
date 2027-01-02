@@ -1,0 +1,64 @@
+id: lotlock_location_manifest
+namespace: ricoventures.lotlock
+description: Create a removal checklist for one location. Called by the recall flow, and runnable on its own with sample data.
+labels:
+  event: hackathon
+  project: lotlock
+  track: data-pipelines
+  dataset: personal
+inputs:
+- id: rows
+  type: JSON
+  defaults:
+  - incident_id: REC-2027-001
+    location: Central warehouse
+    record_id: INV-001
+    lot_id: ING-PEANUT-A
+    name: Peanut spread batch A
+    units_to_remove: 10
+    units_already_shipped: 0
+    on_hand_value_usd: 35.0
+    action: Remove immediately
+  description: Removal rows for one location.
+outputs:
+- id: manifest
+  type: FILE
+  value: '{{ outputs.make_manifest.outputFiles[''location_manifest.csv''] }}'
+  required: true
+- id: units
+  type: INT
+  value: '{{ outputs.make_manifest.outputs[0].row.units }}'
+  required: true
+tasks:
+- id: load_rows
+  type: io.kestra.plugin.core.storage.Write
+  extension: .json
+  content: '{{ inputs.rows | toJson }}'
+- id: make_manifest
+  type: io.kestra.plugin.jdbc.duckdb.Queries
+  sql: |
+    CREATE TABLE rows AS SELECT * FROM read_json('rows.json', format='array', columns={incident_id:'VARCHAR', location:'VARCHAR', record_id:'VARCHAR', lot_id:'VARCHAR', name:'VARCHAR', units_to_remove:'INTEGER', units_already_shipped:'INTEGER', on_hand_value_usd:'DOUBLE', action:'VARCHAR'});
+    COPY (SELECT *, '' AS removed_by, '' AS removal_time FROM rows ORDER BY record_id) TO 'location_manifest.csv' (HEADER, DELIMITER ',');
+    SELECT count(*)::INTEGER AS lines, coalesce(sum(units_to_remove),0)::INTEGER AS units,
+     coalesce(sum(units_already_shipped),0)::INTEGER AS shipped FROM rows;
+  fetchType: FETCH_ONE
+  outputDbFile: false
+  retry:
+    type: constant
+    interval: PT2S
+    maxAttempts: 2
+  inputFiles:
+    rows.json: '{{ outputs.load_rows.uri }}'
+- id: manifest_ready
+  type: io.kestra.plugin.core.log.Log
+  level: INFO
+  message: 'Removal checklist created: {{ outputs.make_manifest.outputs[0].row.units }} units.'
+errors:
+- id: location_manifest_error
+  type: io.kestra.plugin.core.log.Log
+  level: ERROR
+  message: LotLock flow {{ flow.id }} failed in execution {{ execution.id }}. Check the failed task before retrying.
+- id: location_manifest_failure_record
+  type: io.kestra.plugin.core.storage.Write
+  extension: .json
+  content: '{{ {"flow": flow.id, "execution": execution.id, "status": "FAILED"} | toJson }}'

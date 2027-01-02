@@ -1,0 +1,15 @@
+incident_id,location,record_id,lot_id,name,units_to_remove,units_already_shipped,on_hand_value_usd,action
+REC-2027-001,Central warehouse,INV-001,ING-PEANUT-A,Peanut spread batch A,14,0,49.0,Remove immediately
+REC-2027-001,Central warehouse,INV-007,MID-FILL-A,Oat and peanut filling A,58,0,290.0,Remove immediately
+REC-2027-001,Central warehouse,INV-009,FIN-BAR-A,Peanut oat bars A,48,25,384.0,Remove immediately
+REC-2027-001,Central warehouse,INV-017,FIN-BITES-A,Peanut apple bites A,27,2,216.0,Remove immediately
+REC-2027-001,Central warehouse,INV-021,FIN-BOX-A,Snack boxes A,40,7,320.0,Remove immediately
+REC-2027-001,East market,INV-011,FIN-BAR-A,Peanut oat bars A,19,11,152.0,Remove immediately
+REC-2027-001,East market,INV-019,FIN-BITES-A,Peanut apple bites A,60,20,480.0,Remove immediately
+REC-2027-001,East market,INV-023,FIN-BOX-A,Snack boxes A,29,11,232.0,Remove immediately
+REC-2027-001,North pantry,INV-010,FIN-BAR-A,Peanut oat bars A,19,12,152.0,Remove immediately
+REC-2027-001,North pantry,INV-018,FIN-BITES-A,Peanut apple bites A,24,24,192.0,Remove immediately
+REC-2027-001,North pantry,INV-022,FIN-BOX-A,Snack boxes A,18,23,144.0,Remove immediately
+REC-2027-001,South pantry,INV-012,FIN-BAR-A,Peanut oat bars A,46,5,368.0,Remove immediately
+REC-2027-001,South pantry,INV-020,FIN-BITES-A,Peanut apple bites A,24,13,192.0,Remove immediately
+REC-2027-001,South pantry,INV-024,FIN-BOX-A,Snack boxes A,22,12,176.0,Remove immediately

@@ -1,0 +1,19 @@
+lot_id,name,product,kind
+ING-PEANUT-A,Peanut spread batch A,Peanut spread,ingredient
+ING-PEANUT-B,Peanut spread batch B,Peanut spread,ingredient
+ING-OAT-A,Oat flakes batch A,Oat flakes,ingredient
+ING-OAT-B,Oat flakes batch B,Oat flakes,ingredient
+ING-APPLE-A,Apple puree batch A,Apple puree,ingredient
+ING-APPLE-B,Apple puree batch B,Apple puree,ingredient
+MID-FILL-A,Oat and peanut filling A,Oat and peanut filling,intermediate
+MID-FRUIT-A,Oat and apple mixture A,Oat and apple mixture,intermediate
+FIN-BAR-A,Peanut oat bars A,Peanut oat bars,finished
+FIN-CRISP-A,Apple oat crisps A,Apple oat crisps,finished
+FIN-BITES-A,Peanut apple bites A,Peanut apple bites,finished
+FIN-BOX-A,Snack boxes A,Snack boxes,finished
+MID-FILL-B,Oat and peanut filling B,Oat and peanut filling,intermediate
+MID-FRUIT-B,Oat and apple mixture B,Oat and apple mixture,intermediate
+FIN-BAR-B,Peanut oat bars B,Peanut oat bars,finished
+FIN-CRISP-B,Apple oat crisps B,Apple oat crisps,finished
+FIN-BITES-B,Peanut apple bites B,Peanut apple bites,finished
+FIN-BOX-B,Snack boxes B,Snack boxes,finished
