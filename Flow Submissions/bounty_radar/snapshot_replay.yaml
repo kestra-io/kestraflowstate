@@ -1,0 +1,212 @@
+id: snapshot_replay
+namespace: radar.bounty
+
+description: |
+  Bounty Radar: what changed in the bug bounty directory, and what is worth reading first.
+
+  Security researchers earn most when they read new code on day one: a new bug bounty program,
+  or new contracts added to an existing program's scope. The directory only publishes one big list
+  that changes silently. This flow compares two snapshots from our own archive (four Immunefi
+  snapshots, Dec 2026 to Jan 2027), finds every change, scores it and returns a ranked reading list.
+
+  No credentials or setup needed: click Execute and keep the defaults.
+  Pick two snapshots in either order; the older one is used as the baseline.
+
+labels:
+  event: hackathon
+  dataset: personal
+
+inputs:
+  - id: from_snapshot
+    type: SELECT
+    displayName: Baseline snapshot
+    values: ["2026-12-05", "2026-12-05_1609", "2026-12-24", "2027-01-02"]
+    defaults: "2026-12-05"
+  - id: to_snapshot
+    type: SELECT
+    displayName: Snapshot to compare
+    values: ["2026-12-05", "2026-12-05_1609", "2026-12-24", "2027-01-02"]
+    defaults: "2027-01-02"
+  - id: min_bounty_usd
+    type: INT
+    displayName: Ignore changes on programs paying less than (USD)
+    description: New programs are always kept, whatever they pay.
+    defaults: 10000
+    min: 0
+  - id: top_n
+    type: INT
+    displayName: How many events to show in the log
+    defaults: 10
+    min: 1
+    max: 100
+
+variables:
+  data_url: https://raw.githubusercontent.com/0xradarapp/bounty-radar/main/data
+
+tasks:
+  # 1. EXTRACT: both snapshots, three tables each, downloaded in parallel.
+  - id: download
+    type: io.kestra.plugin.core.flow.Parallel
+    description: Download the programs, assets and audits tables of both snapshots at once.
+    tasks:
+      - id: a_programs
+        type: io.kestra.plugin.core.http.Download
+        description: Programs of the first selected snapshot.
+        uri: "{{ vars.data_url }}/{{ inputs.from_snapshot }}/programs.csv"
+      - id: a_assets
+        type: io.kestra.plugin.core.http.Download
+        description: In-scope assets of the first selected snapshot.
+        uri: "{{ vars.data_url }}/{{ inputs.from_snapshot }}/assets.csv"
+      - id: a_audits
+        type: io.kestra.plugin.core.http.Download
+        description: Audits listed by the first selected snapshot.
+        uri: "{{ vars.data_url }}/{{ inputs.from_snapshot }}/audits.csv"
+      - id: b_programs
+        type: io.kestra.plugin.core.http.Download
+        description: Programs of the second selected snapshot.
+        uri: "{{ vars.data_url }}/{{ inputs.to_snapshot }}/programs.csv"
+      - id: b_assets
+        type: io.kestra.plugin.core.http.Download
+        description: In-scope assets of the second selected snapshot.
+        uri: "{{ vars.data_url }}/{{ inputs.to_snapshot }}/assets.csv"
+      - id: b_audits
+        type: io.kestra.plugin.core.http.Download
+        description: Audits listed by the second selected snapshot.
+        uri: "{{ vars.data_url }}/{{ inputs.to_snapshot }}/audits.csv"
+
+  # 2. DIFF AND SCORE: one DuckDB session, in process, no extensions.
+  - id: diff
+    type: io.kestra.plugin.jdbc.duckdb.Queries
+    description: Find new programs, new in-scope assets, removed programs and bounty changes, then score and rank them.
+    inputFiles:
+      a_programs.csv: "{{ outputs.a_programs.uri }}"
+      a_assets.csv: "{{ outputs.a_assets.uri }}"
+      a_audits.csv: "{{ outputs.a_audits.uri }}"
+      b_programs.csv: "{{ outputs.b_programs.uri }}"
+      b_assets.csv: "{{ outputs.b_assets.uri }}"
+      b_audits.csv: "{{ outputs.b_audits.uri }}"
+    outputFiles:
+      - ranked_events
+    fetchType: FETCH
+    sql: |
+      -- The older snapshot is the baseline, whatever order the inputs were given in.
+      CREATE TABLE sides AS SELECT
+        CASE WHEN '{{ inputs.from_snapshot }}' <= '{{ inputs.to_snapshot }}' THEN 'a' ELSE 'b' END AS old_side,
+        CASE WHEN '{{ inputs.from_snapshot }}' <= '{{ inputs.to_snapshot }}' THEN 'b' ELSE 'a' END AS new_side,
+        least('{{ inputs.from_snapshot }}', '{{ inputs.to_snapshot }}') AS oldest,
+        greatest('{{ inputs.from_snapshot }}', '{{ inputs.to_snapshot }}') AS newest;
+
+      CREATE TABLE programs AS
+        SELECT 'a' AS side, * FROM read_csv('a_programs.csv', header = true, all_varchar = true)
+        UNION ALL SELECT 'b', * FROM read_csv('b_programs.csv', header = true, all_varchar = true);
+      CREATE TABLE assets AS
+        SELECT 'a' AS side, * FROM read_csv('a_assets.csv', header = true, all_varchar = true)
+        UNION ALL SELECT 'b', * FROM read_csv('b_assets.csv', header = true, all_varchar = true);
+      CREATE TABLE audits AS
+        SELECT 'a' AS side, * FROM read_csv('a_audits.csv', header = true, all_varchar = true)
+        UNION ALL SELECT 'b', * FROM read_csv('b_audits.csv', header = true, all_varchar = true);
+
+      -- Programs of each side with the values the score uses.
+      CREATE TABLE old_p AS SELECT slug, TRY_CAST(max_bounty AS BIGINT) AS mb
+        FROM programs WHERE side = (SELECT old_side FROM sides);
+      CREATE TABLE new_p AS SELECT slug, TRY_CAST(max_bounty AS BIGINT) AS mb,
+          kyc = 'true' AS kyc, is_paused = 'true' AS paused, left(launch_date, 10) AS launched,
+          CAST(least(coalesce(TRY_CAST(max_bounty AS BIGINT), 0), 500000) // 10000 AS INTEGER) AS bounty_pts
+        FROM programs WHERE side = (SELECT new_side FROM sides);
+
+      -- New in-scope assets, by Immunefi asset id (many assets share the placeholder URL).
+      CREATE TABLE new_a AS
+        SELECT n.slug, count(*) AS cnt, arg_min(n.url, n.added_at) AS first_url,
+               bool_or(n.url LIKE '%github.com%') AS on_github, min(n.added_at) AS first_added
+        FROM (SELECT * FROM assets WHERE side = (SELECT new_side FROM sides)) n
+        JOIN old_p USING (slug)
+        WHERE NOT EXISTS (SELECT 1 FROM assets o WHERE o.side = (SELECT old_side FROM sides)
+                          AND o.slug = n.slug AND o.asset_id IS NOT DISTINCT FROM n.asset_id)
+        GROUP BY n.slug;
+      CREATE TABLE last_audit AS SELECT slug, max(audit_date) AS last_audit
+        FROM audits WHERE side = (SELECT new_side FROM sides) GROUP BY slug;
+
+      CREATE TABLE events AS
+        SELECT 'new_program' AS event, p.slug, 'launched ' || coalesce(p.launched, 'on an unknown date') AS detail, p.mb,
+               40 + p.bounty_pts - CASE WHEN p.kyc THEN 20 ELSE 0 END - CASE WHEN p.paused THEN 50 ELSE 0 END AS score,
+               concat_ws('; ', 'new program +40',
+                 CASE WHEN p.bounty_pts > 0 THEN 'bounty ' || p.mb || ' +' || p.bounty_pts END,
+                 CASE WHEN p.kyc THEN 'KYC -20' END, CASE WHEN p.paused THEN 'paused -50' END) AS reason
+        FROM new_p p WHERE NOT EXISTS (SELECT 1 FROM old_p o WHERE o.slug = p.slug)
+        UNION ALL
+        SELECT 'new_asset', a.slug,
+               a.cnt || CASE WHEN a.cnt = 1 THEN ' new asset, first: ' ELSE ' new assets, first: ' END || a.first_url, p.mb,
+               30 + CASE WHEN a.on_github THEN 20 ELSE 0 END
+                  + CASE WHEN l.last_audit IS NOT NULL AND a.first_added > l.last_audit THEN 20 ELSE 0 END
+                  + p.bounty_pts - CASE WHEN p.kyc THEN 20 ELSE 0 END - CASE WHEN p.paused THEN 50 ELSE 0 END,
+               concat_ws('; ', 'new assets +30',
+                 CASE WHEN a.on_github THEN 'code on github +20' END,
+                 CASE WHEN l.last_audit IS NOT NULL AND a.first_added > l.last_audit
+                      THEN 'added after the last listed audit (' || left(l.last_audit, 10) || ') +20' END,
+                 CASE WHEN p.bounty_pts > 0 THEN 'bounty ' || p.mb || ' +' || p.bounty_pts END,
+                 CASE WHEN p.kyc THEN 'KYC -20' END, CASE WHEN p.paused THEN 'paused -50' END)
+        FROM new_a a JOIN new_p p USING (slug) LEFT JOIN last_audit l USING (slug)
+        UNION ALL
+        SELECT 'removed_program', o.slug, 'no longer listed', o.mb, -10, 'removed -10'
+        FROM old_p o WHERE NOT EXISTS (SELECT 1 FROM new_p n WHERE n.slug = o.slug)
+        UNION ALL
+        SELECT 'bounty_change', n.slug, 'max bounty ' || coalesce(CAST(o.mb AS VARCHAR), 'none') || ' -> ' || coalesce(CAST(n.mb AS VARCHAR), 'none'), n.mb,
+               CASE WHEN coalesce(n.mb, 0) > coalesce(o.mb, 0) THEN 10 ELSE -10 END,
+               CASE WHEN coalesce(n.mb, 0) > coalesce(o.mb, 0) THEN 'bounty raised +10' ELSE 'bounty lowered -10' END
+        FROM new_p n JOIN old_p o USING (slug) WHERE n.mb IS DISTINCT FROM o.mb;
+
+      CREATE TABLE ranked AS
+        SELECT row_number() OVER (ORDER BY score DESC, slug, event) AS rank,
+               event, slug, detail, mb AS max_bounty, score, reason
+        FROM events
+        WHERE event = 'new_program' OR coalesce(mb, 0) >= {{ inputs.min_bounty_usd }};
+
+      COPY (SELECT * FROM ranked ORDER BY rank) TO '{{ outputFiles.ranked_events }}' (HEADER, DELIMITER ',');
+      SELECT * FROM ranked ORDER BY rank LIMIT {{ inputs.top_n }};
+      SELECT count(*) AS events, coalesce(max(score), 0) AS max_score,
+             (SELECT oldest FROM sides) AS oldest, (SELECT newest FROM sides) AS newest
+      FROM ranked;
+
+  # 3. DECIDE: only shout when something scores high enough to read today.
+  - id: worth_reading
+    type: io.kestra.plugin.core.flow.If
+    description: Print the reading list when the best event scores 50 or more, otherwise say nothing is worth reading.
+    condition: "{{ outputs.diff.outputs[1].rows[0].max_score >= 50 }}"
+    then:
+      - id: reading_list
+        type: io.kestra.plugin.core.log.Log
+        description: The top events, best first, with the reason for each score.
+        message: |
+          Bounty Radar, {{ outputs.diff.outputs[1].rows[0].oldest }} -> {{ outputs.diff.outputs[1].rows[0].newest }}: {{ outputs.diff.outputs[1].rows[0].events }} change{{ outputs.diff.outputs[1].rows[0].events == 1 ? '' : 's' }}, worth reading first:
+          {% for r in outputs.diff.outputs[0].rows %}{{ r.rank }}. [{{ r.score }}] {{ r.slug }} ({{ r.event }}): {{ r.detail }} | {{ r.reason }}
+          {% endfor %}
+    else:
+      - id: nothing_new
+        type: io.kestra.plugin.core.log.Log
+        description: Nothing scored high enough.
+        message: "Bounty Radar, {{ outputs.diff.outputs[1].rows[0].oldest }} -> {{ outputs.diff.outputs[1].rows[0].newest }}: no change worth reading ({{ outputs.diff.outputs[1].rows[0].events }} minor change{{ outputs.diff.outputs[1].rows[0].events == 1 ? '' : 's' }})."
+
+  # 4. REMEMBER: the live watcher continues from the newest snapshot seen.
+  - id: remember
+    type: io.kestra.plugin.core.kv.Set
+    description: Store the newest snapshot id so the live watcher knows where the archive ends.
+    key: last_seen_snapshot
+    value: "{{ outputs.diff.outputs[1].rows[0].newest }}"
+    kvType: STRING
+
+outputs:
+  - id: ranked_events
+    type: FILE
+    description: Every change between the two snapshots, ranked (CSV).
+    value: "{{ outputs.diff.outputFiles.ranked_events }}"
+  - id: summary
+    type: STRING
+    description: One line about this run.
+    value: "{{ outputs.diff.outputs[1].rows[0].events }} change{{ outputs.diff.outputs[1].rows[0].events == 1 ? '' : 's' }} from {{ outputs.diff.outputs[1].rows[0].oldest }} to {{ outputs.diff.outputs[1].rows[0].newest }}, best score {{ outputs.diff.outputs[1].rows[0].max_score }}"
+
+triggers:
+  - id: daily
+    type: io.kestra.plugin.core.trigger.Schedule
+    description: Daily replay of the latest pair. Disabled so it never runs on its own in a shared instance.
+    cron: "0 7 * * *"
+    disabled: true

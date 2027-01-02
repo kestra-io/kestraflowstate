@@ -1,0 +1,191 @@
+id: live_watch
+namespace: radar.bounty
+
+description: |
+  Bounty Radar, live: fetch the Immunefi directory now, compare it with the previous fetch and
+  rank what changed, with the same scoring as snapshot_replay. The first run only stores a baseline.
+
+  The schedule is disabled in this submission; enable it (every 2 hours) to turn the radar on.
+  Each successful run also starts event_alert with the ranked events.
+
+labels:
+  event: hackathon
+  dataset: personal
+
+inputs:
+  - id: min_bounty_usd
+    type: INT
+    displayName: Ignore changes on programs paying less than (USD)
+    description: New programs are always kept, whatever they pay.
+    defaults: 10000
+    min: 0
+  - id: top_n
+    type: INT
+    displayName: How many events to show in the log
+    defaults: 10
+    min: 1
+    max: 100
+
+variables:
+  immunefi_url: https://immunefi.com/public-api/bounties.json
+
+tasks:
+  - id: fetch
+    type: io.kestra.plugin.core.http.Download
+    description: Download the whole public Immunefi directory (one JSON array).
+    uri: "{{ vars.immunefi_url }}"
+
+  - id: diff
+    type: io.kestra.plugin.jdbc.duckdb.Queries
+    description: Flatten both fetches into programs, assets and audits, then find, score and rank the changes.
+    inputFiles:
+      prev.json: "{{ kv('live_snapshot_uri', errorOnMissing=false) ?? outputs.fetch.uri }}"
+      cur.json: "{{ outputs.fetch.uri }}"
+    outputFiles:
+      - ranked_events
+    fetchType: FETCH
+    sql: |
+      -- The previous fetch is the baseline; on the first run it is the current fetch itself.
+      CREATE TABLE sides AS SELECT 'a' AS old_side, 'b' AS new_side,
+        'previous fetch' AS oldest, '{{ execution.startDate | date("yyyy-MM-dd HH:mm") }} UTC' AS newest;
+
+      CREATE TABLE raw AS
+        SELECT CASE WHEN filename LIKE '%prev.json' THEN 'a' ELSE 'b' END AS side, *
+        FROM read_json_auto(['prev.json', 'cur.json'], format = 'array', union_by_name = true,
+                            filename = true, sample_size = -1, maximum_object_size = 67108864);
+
+      -- A fetch with fewer than half the programs of the baseline is treated as broken:
+      -- compare the baseline with itself (no events) and keep the old baseline.
+      CREATE TABLE guard AS SELECT
+        count(*) FILTER (WHERE side = 'a') AS previous_programs,
+        count(*) FILTER (WHERE side = 'b') AS fetched_programs,
+        count(*) FILTER (WHERE side = 'b') < 0.5 * count(*) FILTER (WHERE side = 'a') AS broken
+      FROM raw;
+      DELETE FROM raw WHERE side = 'b' AND (SELECT broken FROM guard);
+      INSERT INTO raw SELECT 'b' AS side, * EXCLUDE (side) FROM raw WHERE side = 'a' AND (SELECT broken FROM guard);
+      CREATE TABLE programs AS
+        SELECT side, slug, project, CAST(launchDate AS VARCHAR) AS launch_date,
+               CAST(maxBounty AS VARCHAR) AS max_bounty,
+               CASE WHEN kyc THEN 'true' ELSE 'false' END AS kyc,
+               CASE WHEN isPaused THEN 'true' ELSE 'false' END AS is_paused
+        FROM raw;
+      CREATE TABLE assets AS
+        SELECT side, slug, CAST(a.id AS VARCHAR) AS asset_id, CAST(a.url AS VARCHAR) AS url,
+               CAST(a.type AS VARCHAR) AS type, CAST(a.addedAt AS VARCHAR) AS added_at
+        FROM (SELECT side, slug, unnest(assets) AS a FROM raw);
+      CREATE TABLE audits AS
+        SELECT side, slug, CAST(u.auditor AS VARCHAR) AS auditor, CAST(u.date AS VARCHAR) AS audit_date
+        FROM (SELECT side, slug, unnest(audits) AS u FROM raw);
+
+      -- Programs of each side with the values the score uses.
+      CREATE TABLE old_p AS SELECT slug, TRY_CAST(max_bounty AS BIGINT) AS mb
+        FROM programs WHERE side = (SELECT old_side FROM sides);
+      CREATE TABLE new_p AS SELECT slug, TRY_CAST(max_bounty AS BIGINT) AS mb,
+          kyc = 'true' AS kyc, is_paused = 'true' AS paused, left(launch_date, 10) AS launched,
+          CAST(least(coalesce(TRY_CAST(max_bounty AS BIGINT), 0), 500000) // 10000 AS INTEGER) AS bounty_pts
+        FROM programs WHERE side = (SELECT new_side FROM sides);
+
+      -- New in-scope assets, by Immunefi asset id (many assets share the placeholder URL).
+      CREATE TABLE new_a AS
+        SELECT n.slug, count(*) AS cnt, arg_min(n.url, n.added_at) AS first_url,
+               bool_or(n.url LIKE '%github.com%') AS on_github, min(n.added_at) AS first_added
+        FROM (SELECT * FROM assets WHERE side = (SELECT new_side FROM sides)) n
+        JOIN old_p USING (slug)
+        WHERE NOT EXISTS (SELECT 1 FROM assets o WHERE o.side = (SELECT old_side FROM sides)
+                          AND o.slug = n.slug AND o.asset_id IS NOT DISTINCT FROM n.asset_id)
+        GROUP BY n.slug;
+      CREATE TABLE last_audit AS SELECT slug, max(audit_date) AS last_audit
+        FROM audits WHERE side = (SELECT new_side FROM sides) GROUP BY slug;
+
+      CREATE TABLE events AS
+        SELECT 'new_program' AS event, p.slug, 'launched ' || coalesce(p.launched, 'on an unknown date') AS detail, p.mb,
+               40 + p.bounty_pts - CASE WHEN p.kyc THEN 20 ELSE 0 END - CASE WHEN p.paused THEN 50 ELSE 0 END AS score,
+               concat_ws('; ', 'new program +40',
+                 CASE WHEN p.bounty_pts > 0 THEN 'bounty ' || p.mb || ' +' || p.bounty_pts END,
+                 CASE WHEN p.kyc THEN 'KYC -20' END, CASE WHEN p.paused THEN 'paused -50' END) AS reason
+        FROM new_p p WHERE NOT EXISTS (SELECT 1 FROM old_p o WHERE o.slug = p.slug)
+        UNION ALL
+        SELECT 'new_asset', a.slug,
+               a.cnt || CASE WHEN a.cnt = 1 THEN ' new asset, first: ' ELSE ' new assets, first: ' END || a.first_url, p.mb,
+               30 + CASE WHEN a.on_github THEN 20 ELSE 0 END
+                  + CASE WHEN l.last_audit IS NOT NULL AND a.first_added > l.last_audit THEN 20 ELSE 0 END
+                  + p.bounty_pts - CASE WHEN p.kyc THEN 20 ELSE 0 END - CASE WHEN p.paused THEN 50 ELSE 0 END,
+               concat_ws('; ', 'new assets +30',
+                 CASE WHEN a.on_github THEN 'code on github +20' END,
+                 CASE WHEN l.last_audit IS NOT NULL AND a.first_added > l.last_audit
+                      THEN 'added after the last listed audit (' || left(l.last_audit, 10) || ') +20' END,
+                 CASE WHEN p.bounty_pts > 0 THEN 'bounty ' || p.mb || ' +' || p.bounty_pts END,
+                 CASE WHEN p.kyc THEN 'KYC -20' END, CASE WHEN p.paused THEN 'paused -50' END)
+        FROM new_a a JOIN new_p p USING (slug) LEFT JOIN last_audit l USING (slug)
+        UNION ALL
+        SELECT 'removed_program', o.slug, 'no longer listed', o.mb, -10, 'removed -10'
+        FROM old_p o WHERE NOT EXISTS (SELECT 1 FROM new_p n WHERE n.slug = o.slug)
+        UNION ALL
+        SELECT 'bounty_change', n.slug, 'max bounty ' || coalesce(CAST(o.mb AS VARCHAR), 'none') || ' -> ' || coalesce(CAST(n.mb AS VARCHAR), 'none'), n.mb,
+               CASE WHEN coalesce(n.mb, 0) > coalesce(o.mb, 0) THEN 10 ELSE -10 END,
+               CASE WHEN coalesce(n.mb, 0) > coalesce(o.mb, 0) THEN 'bounty raised +10' ELSE 'bounty lowered -10' END
+        FROM new_p n JOIN old_p o USING (slug) WHERE n.mb IS DISTINCT FROM o.mb;
+
+      CREATE TABLE ranked AS
+        SELECT row_number() OVER (ORDER BY score DESC, slug, event) AS rank,
+               event, slug, detail, mb AS max_bounty, score, reason
+        FROM events
+        WHERE event = 'new_program' OR coalesce(mb, 0) >= {{ inputs.min_bounty_usd }};
+
+      COPY (SELECT * FROM ranked ORDER BY rank) TO '{{ outputFiles.ranked_events }}' (HEADER, DELIMITER ',');
+      SELECT * FROM ranked ORDER BY rank LIMIT {{ inputs.top_n }};
+      SELECT count(*) AS events, coalesce(max(score), 0) AS max_score,
+             (SELECT oldest FROM sides) AS oldest, (SELECT newest FROM sides) AS newest
+      FROM ranked;
+      SELECT broken, previous_programs, fetched_programs FROM guard;
+
+  - id: fetch_ok
+    type: io.kestra.plugin.core.flow.If
+    description: Skip a broken fetch (fewer than half the programs of the baseline) and keep the old baseline.
+    condition: "{{ outputs.diff.outputs[2].rows[0].broken == false }}"
+    then:
+      - id: baseline_or_changes
+        type: io.kestra.plugin.core.flow.If
+        description: Say whether this run only stored the baseline or compared two fetches.
+        condition: "{{ kv('live_snapshot_uri', errorOnMissing=false) == null }}"
+        then:
+          - id: baseline
+            type: io.kestra.plugin.core.log.Log
+            description: First run.
+            message: "Bounty Radar live: baseline stored, the next run will report changes."
+        else:
+          - id: changes
+            type: io.kestra.plugin.core.log.Log
+            description: The top events since the previous fetch.
+            message: |
+              Bounty Radar live, previous fetch -> {{ outputs.diff.outputs[1].rows[0].newest }}: {{ outputs.diff.outputs[1].rows[0].events }} change{{ outputs.diff.outputs[1].rows[0].events == 1 ? '' : 's' }}.
+              {% for r in outputs.diff.outputs[0].rows %}{{ r.rank }}. [{{ r.score }}] {{ r.slug }} ({{ r.event }}): {{ r.detail }} | {{ r.reason }}
+              {% endfor %}
+      - id: remember
+        type: io.kestra.plugin.core.kv.Set
+        description: Keep this fetch as the baseline of the next run.
+        key: live_snapshot_uri
+        value: "{{ outputs.fetch.uri }}"
+        kvType: STRING
+    else:
+      - id: skipped
+        type: io.kestra.plugin.core.log.Log
+        description: The fetch looked broken.
+        message: "Bounty Radar live: fetch skipped, it lists {{ outputs.diff.outputs[2].rows[0].fetched_programs }} programs against {{ outputs.diff.outputs[2].rows[0].previous_programs }} in the baseline; the baseline is kept."
+
+outputs:
+  - id: ranked_events
+    type: FILE
+    description: Every change since the previous fetch, ranked (CSV).
+    value: "{{ outputs.diff.outputFiles.ranked_events }}"
+  - id: summary
+    type: STRING
+    description: One line about this run.
+    value: "{{ outputs.diff.outputs[1].rows[0].events }} change{{ outputs.diff.outputs[1].rows[0].events == 1 ? '' : 's' }} since the previous fetch, best score {{ outputs.diff.outputs[1].rows[0].max_score }}"
+
+triggers:
+  - id: every_two_hours
+    type: io.kestra.plugin.core.trigger.Schedule
+    description: Live radar. Disabled in the submission; enable it to watch the directory.
+    cron: "0 */2 * * *"
+    disabled: true
