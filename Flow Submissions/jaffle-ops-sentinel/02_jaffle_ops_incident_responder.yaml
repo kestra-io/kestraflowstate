@@ -1,0 +1,132 @@
+id: jaffle_ops_incident_responder
+namespace: kestra.hackathon.jaffle_ops
+
+description: |
+  Event-driven downstream responder for Jaffle Ops Sentinel.
+
+  Triggered automatically by a Kestra 2.0 Flow trigger whenever
+  jaffle_ops_sentinel_pipeline completes with SUCCESS. Reads the latest fleet
+  telemetry from namespace KV Store (or falls back cleanly to input defaults
+  during standalone sandbox runs), routes by severity with Switch, and outputs
+  an actionable Store Manager Playbook Markdown artifact.
+
+labels:
+  event: kestra-flow-state-2027
+  dataset: jaffle-shop
+  track: event-automation
+
+inputs:
+  - id: fallback_severity
+    type: SELECT
+    displayName: Fallback severity when KV is empty
+    values:
+      - CRITICAL
+      - ELEVATED
+      - HEALTHY
+    defaults: ELEVATED
+
+  - id: fallback_store
+    type: STRING
+    displayName: Fallback store name when KV is empty
+    defaults: Philadelphia
+
+tasks:
+  - id: read_latest_summary
+    type: io.kestra.plugin.core.kv.Get
+    description: Fetches the latest fleet rollup written by jaffle_ops_sentinel_pipeline.
+    key: jaffle_ops_latest_summary
+    errorOnMissing: false
+
+  - id: resolve_incident_context
+    type: io.kestra.plugin.core.output.OutputValues
+    description: Resolves severity and target store from KV state or standalone fallback defaults.
+    values:
+      severity: "{{ outputs.read_latest_summary.value.fleet_severity ?? inputs.fallback_severity }}"
+      store_to_watch: "{{ outputs.read_latest_summary.value.store_to_watch ?? inputs.fallback_store }}"
+      worst_change_pct: "{{ outputs.read_latest_summary.value.worst_change_pct ?? 0 }}"
+      period_end: "{{ outputs.read_latest_summary.value.period_end ?? 'standalone-run' }}"
+      top_profit_sku: "{{ outputs.read_latest_summary.value.top_profit_sku ?? 'top-margin-sku' }}"
+      highest_perishable_sku: "{{ outputs.read_latest_summary.value.highest_perishable_sku ?? 'perishable-sku' }}"
+
+  - id: dispatch_playbook
+    type: io.kestra.plugin.core.flow.Switch
+    description: Routes incident triage by severity tier.
+    value: "{{ outputs.resolve_incident_context.values.severity }}"
+    cases:
+      CRITICAL:
+        - id: log_critical_escalation
+          type: io.kestra.plugin.core.log.Log
+          level: WARN
+          message: |
+            [ESCALATE-P1] {{ outputs.resolve_incident_context.values.store_to_watch }}
+            revenue delta={{ outputs.resolve_incident_context.values.worst_change_pct }}%.
+            Dispatching immediate store manager audit + perishable reorder freeze.
+      ELEVATED:
+        - id: log_elevated_triage
+          type: io.kestra.plugin.core.log.Log
+          level: WARN
+          message: |
+            [TRIAGE-P2] {{ outputs.resolve_incident_context.values.store_to_watch }}
+            revenue delta={{ outputs.resolve_incident_context.values.worst_change_pct }}%.
+            Scheduling targeted VIP win-back and peak-hour shift review.
+    defaults:
+      - id: log_healthy_confirmation
+        type: io.kestra.plugin.core.log.Log
+        level: INFO
+        message: |
+          [NOMINAL] Fleet healthy for period {{ outputs.resolve_incident_context.values.period_end }}.
+          Maintaining standard reorder cadence and staffing shifts.
+
+  - id: write_action_playbook
+    type: io.kestra.plugin.core.storage.Write
+    extension: .md
+    content: |
+      # Store Manager Action Playbook — {{ outputs.resolve_incident_context.values.store_to_watch }}
+
+      - **Severity Tier:** `{{ outputs.resolve_incident_context.values.severity }}`
+      - **Period End:** `{{ outputs.resolve_incident_context.values.period_end }}`
+      - **Store Delta:** `{{ outputs.resolve_incident_context.values.worst_change_pct }}%`
+
+      ## Immediate Checklist
+      1. **Peak-Hour Coverage:** Rebalance shift staffing into the store's top order hour identified in `ops_briefing.md`.
+      2. **Margin Protection:** Feature high-profit SKU `{{ outputs.resolve_incident_context.values.top_profit_sku }}` in counter bundles.
+      3. **Perishable Waste Cap:** Tighten daily prep batching on `{{ outputs.resolve_incident_context.values.highest_perishable_sku }}` until order velocity stabilizes.
+      4. **VIP Cohort Recovery:** Trigger win-back offer for customers with 5+ lifetime orders who had zero orders in the latest window.
+
+  - id: record_response_state
+    type: io.kestra.plugin.core.kv.Set
+    description: Persists responder audit trail in namespace KV Store.
+    key: jaffle_ops_last_response
+    kvType: JSON
+    overwrite: true
+    ttl: P30D
+    value: |
+      {
+        "severity": "{{ outputs.resolve_incident_context.values.severity }}",
+        "store_to_watch": "{{ outputs.resolve_incident_context.values.store_to_watch }}",
+        "period_end": "{{ outputs.resolve_incident_context.values.period_end }}",
+        "playbook_uri": "{{ outputs.write_action_playbook.uri }}"
+      }
+
+outputs:
+  - id: action_playbook
+    type: FILE
+    value: "{{ outputs.write_action_playbook.uri }}"
+
+  - id: resolved_severity
+    type: STRING
+    value: "{{ outputs.resolve_incident_context.values.severity }}"
+
+  - id: target_store
+    type: STRING
+    value: "{{ outputs.resolve_incident_context.values.store_to_watch }}"
+
+triggers:
+  - id: on_sentinel_pipeline_success
+    type: io.kestra.plugin.core.trigger.Flow
+    disabled: true
+    dependsOn:
+      - flowId: jaffle_ops_sentinel_pipeline
+        namespace: kestra.hackathon.jaffle_ops
+        states:
+          - SUCCESS

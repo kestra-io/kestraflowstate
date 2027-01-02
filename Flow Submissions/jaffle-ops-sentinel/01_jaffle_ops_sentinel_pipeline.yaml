@@ -1,0 +1,636 @@
+id: jaffle_ops_sentinel_pipeline
+namespace: kestra.hackathon.jaffle_ops
+
+description: |
+  Jaffle Ops Sentinel — End-to-End Retail Margin, Retention & Anomaly Control Plane.
+
+  Ingests all 6 Jaffle Shop tables concurrently, validates referential integrity,
+  executes 4 parallel DuckDB analytical tracks (revenue momentum & anomaly scoring,
+  SKU unit economics & perishable cost exposure, customer repeat/VIP churn cohorts,
+  and peak-hour staffing), persists per-store health snapshots in Kestra KV Store,
+  and routes deterministic severity alerts downstream via event triggers.
+
+  Zero API keys required for full deterministic execution. Optional AI executive
+  commentary activates automatically when GEMINI_API_KEY is stored in namespace KV.
+
+labels:
+  event: kestra-flow-state-2027
+  dataset: jaffle-shop
+  track: data-and-ai
+
+inputs:
+  - id: period_days
+    type: INT
+    displayName: Comparison window (days)
+    description: Compares the latest N days of orders against the preceding N-day window.
+    defaults: 28
+    min: 7
+    max: 180
+
+  - id: critical_drop_pct
+    type: FLOAT
+    displayName: Critical revenue drop threshold (%)
+    description: Store revenue decline worse than this percentage triggers CRITICAL severity.
+    defaults: -10.0
+
+  - id: elevated_drop_pct
+    type: FLOAT
+    displayName: Elevated revenue drop threshold (%)
+    description: Store revenue decline worse than this percentage triggers ELEVATED severity.
+    defaults: -3.0
+
+  - id: language
+    type: SELECT
+    displayName: Optional AI briefing language
+    values:
+      - English
+      - French
+      - German
+      - Spanish
+      - Portuguese
+    defaults: English
+
+variables:
+  data_url: https://huggingface.co/datasets/annageller/kestra/resolve/main/jaffle-data
+  gemini_model: gemini-2.5-flash
+
+tasks:
+  # ---------------------------------------------------------------------------
+  # STAGE 1 — PARALLEL INGESTION: Download all 6 Jaffle Shop tables concurrently
+  # ---------------------------------------------------------------------------
+  - id: ingest_dataset
+    type: io.kestra.plugin.core.flow.Parallel
+    description: Concurrently fetches orders, stores, items, products, customers, and supplies CSVs.
+    tasks:
+      - id: download_orders
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_orders.csv"
+
+      - id: download_stores
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_stores.csv"
+
+      - id: download_items
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_items.csv"
+
+      - id: download_products
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_products.csv"
+
+      - id: download_customers
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_customers.csv"
+
+      - id: download_supplies
+        type: io.kestra.plugin.core.http.Download
+        uri: "{{ vars.data_url }}/raw_supplies.csv"
+
+  # ---------------------------------------------------------------------------
+  # STAGE 2 — DATA QUALITY & REFERENTIAL INTEGRITY GATE
+  # ---------------------------------------------------------------------------
+  - id: data_quality_gate
+    type: io.kestra.plugin.jdbc.duckdb.Query
+    description: Audits row counts, foreign keys, unopened catalog stores, and negative totals.
+    inputFiles:
+      orders.csv: "{{ outputs.download_orders.uri }}"
+      stores.csv: "{{ outputs.download_stores.uri }}"
+      items.csv: "{{ outputs.download_items.uri }}"
+      products.csv: "{{ outputs.download_products.uri }}"
+      customers.csv: "{{ outputs.download_customers.uri }}"
+    sql: |
+      WITH orders AS (
+        SELECT * FROM read_csv_auto('{{ workingDir }}/orders.csv')
+      ),
+      stores AS (
+        SELECT * FROM read_csv_auto('{{ workingDir }}/stores.csv')
+      ),
+      items AS (
+        SELECT * FROM read_csv_auto('{{ workingDir }}/items.csv')
+      ),
+      products AS (
+        SELECT * FROM read_csv_auto('{{ workingDir }}/products.csv')
+      ),
+      customers AS (
+        SELECT * FROM read_csv_auto('{{ workingDir }}/customers.csv')
+      ),
+      store_activity AS (
+        SELECT s.id, COUNT(o.id) AS order_cnt
+        FROM stores s
+        LEFT JOIN orders o ON o.store_id = s.id
+        GROUP BY s.id
+      )
+      SELECT
+        (SELECT COUNT(*) FROM orders) AS total_orders,
+        (SELECT COUNT(*) FROM items) AS total_items,
+        (SELECT COUNT(*) FROM customers) AS total_customers,
+        (SELECT COUNT(*) FROM store_activity WHERE order_cnt > 0) AS active_stores,
+        (SELECT COUNT(*) FROM store_activity WHERE order_cnt = 0) AS unopened_stores,
+        (SELECT COUNT(*) FROM orders o LEFT JOIN stores s ON o.store_id = s.id WHERE s.id IS NULL) AS orphan_store_orders,
+        (SELECT COUNT(*) FROM items i LEFT JOIN products p ON i.sku = p.sku WHERE p.sku IS NULL) AS orphan_item_skus,
+        (SELECT COUNT(*) FROM orders WHERE order_total < 0) AS negative_orders,
+        (SELECT CAST(MIN(ordered_at) AS DATE)::VARCHAR FROM orders) AS first_order_date,
+        (SELECT CAST(MAX(ordered_at) AS DATE)::VARCHAR FROM orders) AS last_order_date,
+        CASE
+          WHEN (SELECT COUNT(*) FROM orders) > 0
+           AND (SELECT COUNT(*) FROM orders o LEFT JOIN stores s ON o.store_id = s.id WHERE s.id IS NULL) = 0
+           AND (SELECT COUNT(*) FROM items i LEFT JOIN products p ON i.sku = p.sku WHERE p.sku IS NULL) = 0
+           AND (SELECT COUNT(*) FROM orders WHERE order_total < 0) = 0
+          THEN 1 ELSE 0
+        END AS dq_passed
+    fetchType: FETCH_ONE
+
+  - id: enforce_data_quality
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ outputs.data_quality_gate.row.dq_passed != 1 }}"
+    then:
+      - id: fail_on_bad_data
+        type: io.kestra.plugin.core.execution.Fail
+        errorMessage: >
+          Data quality gate failed: orders={{ outputs.data_quality_gate.row.total_orders }},
+          orphan_store_orders={{ outputs.data_quality_gate.row.orphan_store_orders }},
+          orphan_item_skus={{ outputs.data_quality_gate.row.orphan_item_skus }},
+          negative_orders={{ outputs.data_quality_gate.row.negative_orders }}.
+
+  # ---------------------------------------------------------------------------
+  # STAGE 3 — PARALLEL 4-TRACK DUCKDB ANALYTICAL ENGINE
+  # ---------------------------------------------------------------------------
+  - id: parallel_analytics
+    type: io.kestra.plugin.core.flow.Parallel
+    description: Runs revenue anomaly, SKU margin/perishable risk, retention cohort, and peak staffing queries in parallel.
+    tasks:
+      - id: store_momentum_anomaly
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          orders.csv: "{{ outputs.download_orders.uri }}"
+          stores.csv: "{{ outputs.download_stores.uri }}"
+        sql: |
+          WITH orders AS (
+            SELECT * FROM read_csv_auto('{{ workingDir }}/orders.csv')
+          ),
+          bounds AS (
+            SELECT MAX(ordered_at)::DATE AS end_date FROM orders
+          ),
+          tagged AS (
+            SELECT
+              o.*,
+              b.end_date,
+              CASE
+                WHEN o.ordered_at::DATE > b.end_date - {{ inputs.period_days }}     THEN 'current'
+                WHEN o.ordered_at::DATE > b.end_date - {{ inputs.period_days * 2 }} THEN 'previous'
+              END AS period
+            FROM orders o, bounds b
+          ),
+          agg AS (
+            SELECT
+              s.name AS store,
+              LOWER(REPLACE(s.name, ' ', '_')) AS store_slug,
+              MAX(t.end_date)::VARCHAR AS period_end,
+              COUNT(*) FILTER (WHERE period = 'current') AS orders_current,
+              COUNT(*) FILTER (WHERE period = 'previous') AS orders_previous,
+              ROUND(COALESCE(SUM(order_total) FILTER (WHERE period = 'current'), 0) / 100.0, 2) AS revenue_current_usd,
+              ROUND(COALESCE(SUM(order_total) FILTER (WHERE period = 'previous'), 0) / 100.0, 2) AS revenue_previous_usd,
+              ROUND(
+                100.0 * (
+                  COALESCE(SUM(order_total) FILTER (WHERE period = 'current'), 0)
+                  - COALESCE(SUM(order_total) FILTER (WHERE period = 'previous'), 0)
+                ) / NULLIF(SUM(order_total) FILTER (WHERE period = 'previous'), 0),
+                2
+              ) AS revenue_change_pct,
+              ROUND(COALESCE(AVG(order_total) FILTER (WHERE period = 'current'), 0) / 100.0, 2) AS avg_order_current_usd
+            FROM tagged t
+            JOIN read_csv_auto('{{ workingDir }}/stores.csv') s ON t.store_id = s.id
+            WHERE period IS NOT NULL
+            GROUP BY s.name
+          )
+          SELECT
+            store,
+            store_slug,
+            period_end,
+            orders_current,
+            orders_previous,
+            revenue_current_usd,
+            revenue_previous_usd,
+            COALESCE(revenue_change_pct, 0.0) AS revenue_change_pct,
+            avg_order_current_usd,
+            CASE
+              WHEN COALESCE(revenue_change_pct, 0.0) <= {{ inputs.critical_drop_pct }} THEN 'CRITICAL'
+              WHEN COALESCE(revenue_change_pct, 0.0) <= {{ inputs.elevated_drop_pct }} THEN 'ELEVATED'
+              ELSE 'HEALTHY'
+            END AS severity
+          FROM agg
+          ORDER BY revenue_change_pct ASC NULLS LAST
+        fetchType: FETCH
+
+      - id: menu_unit_economics
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          items.csv: "{{ outputs.download_items.uri }}"
+          products.csv: "{{ outputs.download_products.uri }}"
+          supplies.csv: "{{ outputs.download_supplies.uri }}"
+        sql: |
+          WITH supply_costs AS (
+            SELECT
+              sku,
+              SUM(cost) AS total_cost_cents,
+              SUM(CASE WHEN perishable THEN cost ELSE 0 END) AS perishable_cost_cents,
+              COUNT(*) FILTER (WHERE perishable) AS perishable_ingredients
+            FROM read_csv_auto('{{ workingDir }}/supplies.csv')
+            GROUP BY sku
+          ),
+          units_sold AS (
+            SELECT sku, COUNT(*) AS units
+            FROM read_csv_auto('{{ workingDir }}/items.csv')
+            GROUP BY sku
+          )
+          SELECT
+            p.sku,
+            TRIM(p.name) AS product,
+            p.type AS product_type,
+            ROUND(p.price / 100.0, 2) AS price_usd,
+            ROUND(c.total_cost_cents / 100.0, 2) AS unit_cost_usd,
+            ROUND(c.perishable_cost_cents / 100.0, 2) AS perishable_cost_usd,
+            ROUND(100.0 * c.perishable_cost_cents / NULLIF(c.total_cost_cents, 0), 1) AS perishable_cost_share_pct,
+            c.perishable_ingredients,
+            ROUND(100.0 * (p.price - c.total_cost_cents) / NULLIF(p.price, 0), 1) AS gross_margin_pct,
+            u.units AS units_sold,
+            ROUND(u.units * p.price / 100.0, 2) AS revenue_usd,
+            ROUND(u.units * (p.price - c.total_cost_cents) / 100.0, 2) AS gross_profit_usd
+          FROM read_csv_auto('{{ workingDir }}/products.csv') p
+          JOIN units_sold u ON p.sku = u.sku
+          JOIN supply_costs c ON p.sku = c.sku
+          ORDER BY gross_profit_usd DESC
+        fetchType: STORE
+
+      - id: customer_cohort_retention
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          orders.csv: "{{ outputs.download_orders.uri }}"
+          stores.csv: "{{ outputs.download_stores.uri }}"
+        sql: |
+          WITH orders AS (
+            SELECT * FROM read_csv_auto('{{ workingDir }}/orders.csv')
+          ),
+          bounds AS (
+            SELECT MAX(ordered_at)::DATE AS end_date FROM orders
+          ),
+          cust_store AS (
+            SELECT
+              o.store_id,
+              o.customer,
+              COUNT(*) AS lifetime_orders,
+              ROUND(SUM(o.order_total) / 100.0, 2) AS lifetime_spend_usd,
+              MAX(o.ordered_at)::DATE AS last_order_date,
+              MAX(b.end_date) AS max_date
+            FROM orders o, bounds b
+            GROUP BY o.store_id, o.customer
+          )
+          SELECT
+            s.name AS store,
+            COUNT(*) AS unique_customers,
+            COUNT(*) FILTER (WHERE cs.lifetime_orders >= 2) AS repeat_customers,
+            ROUND(100.0 * COUNT(*) FILTER (WHERE cs.lifetime_orders >= 2) / NULLIF(COUNT(*), 0), 1) AS repeat_rate_pct,
+            ROUND(AVG(cs.lifetime_orders), 1) AS avg_orders_per_customer,
+            ROUND(AVG(cs.lifetime_spend_usd), 2) AS avg_customer_ltv_usd,
+            COUNT(*) FILTER (
+              WHERE cs.lifetime_orders >= 5
+                AND cs.last_order_date <= cs.max_date - {{ inputs.period_days }}
+            ) AS at_risk_vip_customers
+          FROM cust_store cs
+          JOIN read_csv_auto('{{ workingDir }}/stores.csv') s ON cs.store_id = s.id
+          GROUP BY s.name
+          ORDER BY at_risk_vip_customers DESC
+        fetchType: FETCH
+
+      - id: peak_hour_staffing
+        type: io.kestra.plugin.jdbc.duckdb.Query
+        inputFiles:
+          orders.csv: "{{ outputs.download_orders.uri }}"
+          stores.csv: "{{ outputs.download_stores.uri }}"
+        sql: |
+          WITH orders AS (
+            SELECT
+              o.store_id,
+              DAYNAME(o.ordered_at) AS weekday,
+              EXTRACT(HOUR FROM o.ordered_at)::INT AS order_hour,
+              o.order_total
+            FROM read_csv_auto('{{ workingDir }}/orders.csv') o
+          ),
+          hourly AS (
+            SELECT
+              store_id,
+              order_hour,
+              COUNT(*) AS hour_orders,
+              ROUND(SUM(order_total) / 100.0, 2) AS hour_revenue_usd,
+              ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY COUNT(*) DESC, order_hour ASC) AS rn
+            FROM orders
+            GROUP BY store_id, order_hour
+          ),
+          store_totals AS (
+            SELECT
+              store_id,
+              COUNT(*) AS total_orders,
+              MODE(weekday) AS busiest_weekday
+            FROM orders
+            GROUP BY store_id
+          )
+          SELECT
+            s.name AS store,
+            st.busiest_weekday,
+            h.order_hour AS peak_hour_24h,
+            h.hour_orders AS peak_hour_orders,
+            ROUND(100.0 * h.hour_orders / NULLIF(st.total_orders, 0), 1) AS peak_hour_share_pct,
+            h.hour_revenue_usd AS peak_hour_revenue_usd
+          FROM hourly h
+          JOIN store_totals st ON h.store_id = st.store_id
+          JOIN read_csv_auto('{{ workingDir }}/stores.csv') s ON h.store_id = s.id
+          WHERE h.rn = 1
+          ORDER BY h.hour_orders DESC
+        fetchType: FETCH
+
+  # ---------------------------------------------------------------------------
+  # STAGE 4 — DETERMINISTIC FLEET SEVERITY ROLLUP & PERISHABLE RISK SUMMARY
+  # ---------------------------------------------------------------------------
+  - id: severity_rollup
+    type: io.kestra.plugin.jdbc.duckdb.Query
+    description: Aggregates deterministic fleet severity, worst store, top-margin SKU, and perishable risk.
+    inputFiles:
+      orders.csv: "{{ outputs.download_orders.uri }}"
+      stores.csv: "{{ outputs.download_stores.uri }}"
+      items.csv: "{{ outputs.download_items.uri }}"
+      products.csv: "{{ outputs.download_products.uri }}"
+      supplies.csv: "{{ outputs.download_supplies.uri }}"
+    sql: |
+      WITH orders AS (
+        SELECT * FROM read_csv_auto('{{ workingDir }}/orders.csv')
+      ),
+      bounds AS (
+        SELECT MAX(ordered_at)::DATE AS end_date FROM orders
+      ),
+      tagged AS (
+        SELECT
+          o.*,
+          b.end_date,
+          CASE
+            WHEN o.ordered_at::DATE > b.end_date - {{ inputs.period_days }}     THEN 'current'
+            WHEN o.ordered_at::DATE > b.end_date - {{ inputs.period_days * 2 }} THEN 'previous'
+          END AS period
+        FROM orders o, bounds b
+      ),
+      per_store AS (
+        SELECT
+          s.name AS store,
+          LOWER(REPLACE(s.name, ' ', '_')) AS store_slug,
+          MAX(t.end_date)::VARCHAR AS period_end,
+          COALESCE(SUM(order_total) FILTER (WHERE period = 'current'), 0) AS rev_curr_c,
+          COALESCE(SUM(order_total) FILTER (WHERE period = 'previous'), 0) AS rev_prev_c,
+          ROUND(
+            100.0 * (
+              COALESCE(SUM(order_total) FILTER (WHERE period = 'current'), 0)
+              - COALESCE(SUM(order_total) FILTER (WHERE period = 'previous'), 0)
+            ) / NULLIF(SUM(order_total) FILTER (WHERE period = 'previous'), 0),
+            2
+          ) AS change_pct
+        FROM tagged t
+        JOIN read_csv_auto('{{ workingDir }}/stores.csv') s ON t.store_id = s.id
+        WHERE period IS NOT NULL
+        GROUP BY s.name
+      ),
+      worst AS (
+        SELECT store, COALESCE(change_pct, 0.0) AS worst_change_pct
+        FROM per_store
+        ORDER BY change_pct ASC NULLS LAST
+        LIMIT 1
+      ),
+      supply_costs AS (
+        SELECT
+          sku,
+          SUM(cost) AS total_cost_cents,
+          SUM(CASE WHEN perishable THEN cost ELSE 0 END) AS perishable_cost_cents
+        FROM read_csv_auto('{{ workingDir }}/supplies.csv')
+        GROUP BY sku
+      ),
+      sku_profit AS (
+        SELECT
+          TRIM(p.name) AS product,
+          ROUND(COUNT(i.id) * (p.price - c.total_cost_cents) / 100.0, 2) AS gross_profit_usd,
+          ROUND(100.0 * c.perishable_cost_cents / NULLIF(c.total_cost_cents, 0), 1) AS perishable_pct
+        FROM read_csv_auto('{{ workingDir }}/products.csv') p
+        JOIN read_csv_auto('{{ workingDir }}/items.csv') i ON p.sku = i.sku
+        JOIN supply_costs c ON p.sku = c.sku
+        GROUP BY p.name, p.price, c.total_cost_cents, c.perishable_cost_cents
+      )
+      SELECT
+        (SELECT MAX(period_end) FROM per_store) AS period_end,
+        ROUND((SELECT SUM(rev_curr_c) FROM per_store) / 100.0, 2) AS fleet_current_revenue_usd,
+        ROUND((SELECT SUM(rev_prev_c) FROM per_store) / 100.0, 2) AS fleet_previous_revenue_usd,
+        ROUND(
+          100.0 * ((SELECT SUM(rev_curr_c) FROM per_store) - (SELECT SUM(rev_prev_c) FROM per_store))
+          / NULLIF((SELECT SUM(rev_prev_c) FROM per_store), 0),
+          2
+        ) AS fleet_change_pct,
+        (SELECT store FROM worst) AS store_to_watch,
+        (SELECT worst_change_pct FROM worst) AS worst_change_pct,
+        CASE
+          WHEN (SELECT worst_change_pct FROM worst) <= {{ inputs.critical_drop_pct }} THEN 'CRITICAL'
+          WHEN (SELECT worst_change_pct FROM worst) <= {{ inputs.elevated_drop_pct }} THEN 'ELEVATED'
+          ELSE 'HEALTHY'
+        END AS fleet_severity,
+        (SELECT product FROM sku_profit ORDER BY gross_profit_usd DESC LIMIT 1) AS top_profit_sku,
+        (SELECT gross_profit_usd FROM sku_profit ORDER BY gross_profit_usd DESC LIMIT 1) AS top_profit_usd,
+        (SELECT product FROM sku_profit ORDER BY perishable_pct DESC, gross_profit_usd DESC LIMIT 1) AS highest_perishable_sku,
+        (SELECT perishable_pct FROM sku_profit ORDER BY perishable_pct DESC, gross_profit_usd DESC LIMIT 1) AS highest_perishable_pct,
+        (SELECT '[' || STRING_AGG('"' || store_slug || '"', ',' ORDER BY store_slug) || ']' FROM per_store) AS store_slugs_json
+    fetchType: FETCH_ONE
+
+  # ---------------------------------------------------------------------------
+  # STAGE 5 — EXPORT CSV + STATEFUL KV STORE SYNC FOR DOWNSTREAM FLOWS
+  # ---------------------------------------------------------------------------
+  - id: export_margin_csv
+    type: io.kestra.plugin.serdes.csv.IonToCsv
+    from: "{{ outputs.menu_unit_economics.uri }}"
+
+  - id: sync_store_kv_snapshots
+    type: io.kestra.plugin.core.flow.ForEach
+    description: Persists a heartbeat timestamp and window metadata per active store in Kestra KV Store.
+    values: "{{ outputs.severity_rollup.row.store_slugs_json }}"
+    concurrencyLimit: 4
+    tasks:
+      - id: write_store_kv
+        type: io.kestra.plugin.core.kv.Set
+        key: "jaffle_store_{{ taskrun.value }}"
+        kvType: JSON
+        overwrite: true
+        ttl: P30D
+        value: |
+          {
+            "store_slug": "{{ taskrun.value }}",
+            "period_end": "{{ outputs.severity_rollup.row.period_end }}",
+            "period_days": {{ inputs.period_days }},
+            "fleet_severity": "{{ outputs.severity_rollup.row.fleet_severity }}"
+          }
+
+  - id: persist_latest_summary_kv
+    type: io.kestra.plugin.core.kv.Set
+    description: Stores latest fleet rollup in namespace KV so downstream Flow-triggered responders stay stateful.
+    key: jaffle_ops_latest_summary
+    kvType: JSON
+    overwrite: true
+    ttl: P30D
+    value: |
+      {
+        "period_end": "{{ outputs.severity_rollup.row.period_end }}",
+        "period_days": {{ inputs.period_days }},
+        "fleet_severity": "{{ outputs.severity_rollup.row.fleet_severity }}",
+        "store_to_watch": "{{ outputs.severity_rollup.row.store_to_watch }}",
+        "worst_change_pct": {{ outputs.severity_rollup.row.worst_change_pct }},
+        "fleet_current_revenue_usd": {{ outputs.severity_rollup.row.fleet_current_revenue_usd }},
+        "fleet_change_pct": {{ outputs.severity_rollup.row.fleet_change_pct }},
+        "top_profit_sku": "{{ outputs.severity_rollup.row.top_profit_sku }}",
+        "highest_perishable_sku": "{{ outputs.severity_rollup.row.highest_perishable_sku }}",
+        "highest_perishable_pct": {{ outputs.severity_rollup.row.highest_perishable_pct }}
+      }
+
+  # ---------------------------------------------------------------------------
+  # STAGE 6 — OPTIONAL AI EXECUTIVE ANALYST (ACTIVATES WHEN GEMINI_API_KEY IS SET)
+  # ---------------------------------------------------------------------------
+  - id: optional_ai_analyst
+    type: io.kestra.plugin.core.flow.If
+    description: Enriches the deterministic DuckDB briefing with Gemini structured recommendations when GEMINI_API_KEY exists in KV.
+    condition: "{{ kv('GEMINI_API_KEY', errorOnMissing=false) != null }}"
+    then:
+      - id: ai_analyst
+        type: io.kestra.plugin.ai.completion.ChatCompletion
+        allowFailure: true
+        provider:
+          type: io.kestra.plugin.ai.provider.GoogleGemini
+          apiKey: "{{ kv('GEMINI_API_KEY') }}"
+          modelName: "{{ vars.gemini_model }}"
+        configuration:
+          temperature: 0.25
+          responseFormat:
+            type: JSON
+            jsonSchema:
+              type: object
+              properties:
+                headline:
+                  type: string
+                executive_summary:
+                  type: string
+                recommended_actions:
+                  type: array
+                  items:
+                    type: string
+              required: [headline, executive_summary, recommended_actions]
+        messages:
+          - type: SYSTEM
+            content: |
+              You are a retail operations advisor for Jaffle Shop. Quote exact numbers from
+              the provided JSON metrics only. Write concise, concrete actions in {{ inputs.language }}.
+          - type: USER
+            content: |
+              Period ending {{ outputs.severity_rollup.row.period_end }} ({{ inputs.period_days }}d vs prior {{ inputs.period_days }}d).
+              Fleet summary: {{ outputs.severity_rollup.row | toJson }}
+              Store momentum: {{ outputs.store_momentum_anomaly.rows | toJson }}
+              Customer retention: {{ outputs.customer_cohort_retention.rows | toJson }}
+              Peak staffing: {{ outputs.peak_hour_staffing.rows | toJson }}
+    else:
+      - id: log_deterministic_mode
+        type: io.kestra.plugin.core.log.Log
+        level: INFO
+        message: >
+          Running in zero-secret deterministic DuckDB mode (GEMINI_API_KEY not set in KV).
+          Fleet severity={{ outputs.severity_rollup.row.fleet_severity }},
+          store_to_watch={{ outputs.severity_rollup.row.store_to_watch }} ({{ outputs.severity_rollup.row.worst_change_pct }}%).
+
+  # ---------------------------------------------------------------------------
+  # STAGE 7 — EXECUTIVE MARKDOWN BRIEFING & SEVERITY ROUTING
+  # ---------------------------------------------------------------------------
+  - id: write_ops_briefing
+    type: io.kestra.plugin.core.storage.Write
+    extension: .md
+    content: |
+      # Jaffle Ops Sentinel — Retail Operations Briefing ({{ outputs.severity_rollup.row.period_end }})
+
+      - **Fleet Severity:** `{{ outputs.severity_rollup.row.fleet_severity }}`
+      - **Window:** Last `{{ inputs.period_days }}` days vs prior `{{ inputs.period_days }}` days
+      - **Fleet Revenue:** `${{ outputs.severity_rollup.row.fleet_current_revenue_usd }}` (`{{ outputs.severity_rollup.row.fleet_change_pct }}%` vs `${{ outputs.severity_rollup.row.fleet_previous_revenue_usd }}`)
+      - **Store to Watch:** `{{ outputs.severity_rollup.row.store_to_watch }}` (`{{ outputs.severity_rollup.row.worst_change_pct }}%`)
+      - **Data Quality Gate:** PASS (`{{ outputs.data_quality_gate.row.total_orders }}` orders, `{{ outputs.data_quality_gate.row.active_stores }}` active stores, `{{ outputs.data_quality_gate.row.unopened_stores }}` unopened catalog store, `0` orphan keys)
+      - **Top Gross-Profit SKU:** `{{ outputs.severity_rollup.row.top_profit_sku }}` (`${{ outputs.severity_rollup.row.top_profit_usd }}`)
+      - **Highest Perishable-Cost SKU:** `{{ outputs.severity_rollup.row.highest_perishable_sku }}` (`{{ outputs.severity_rollup.row.highest_perishable_pct }}%` perishable COGS)
+
+      ## Store Revenue Momentum & Risk
+      | Store | Current Rev (USD) | Prior Rev (USD) | Delta % | Orders | Avg Order | Severity |
+      |---|---:|---:|---:|---:|---:|---|
+      {%- for s in outputs.store_momentum_anomaly.rows %}
+      | {{ s.store }} | ${{ s.revenue_current_usd }} | ${{ s.revenue_previous_usd }} | {{ s.revenue_change_pct }}% | {{ s.orders_current }} | ${{ s.avg_order_current_usd }} | {{ s.severity }} |
+      {%- endfor %}
+
+      ## Customer Retention & At-Risk VIPs
+      | Store | Unique Customers | Repeat Rate | Avg Orders | Avg LTV | At-Risk VIPs (5+ orders) |
+      |---|---:|---:|---:|---:|---:|
+      {%- for c in outputs.customer_cohort_retention.rows %}
+      | {{ c.store }} | {{ c.unique_customers }} | {{ c.repeat_rate_pct }}% | {{ c.avg_orders_per_customer }} | ${{ c.avg_customer_ltv_usd }} | {{ c.at_risk_vip_customers }} |
+      {%- endfor %}
+
+      ## Peak Hour Staffing Windows
+      | Store | Busiest Weekday | Peak Hour (24h) | Peak Orders | Peak Share |
+      |---|---|---:|---:|---:|
+      {%- for p in outputs.peak_hour_staffing.rows %}
+      | {{ p.store }} | {{ p.busiest_weekday }} | {{ p.peak_hour_24h }}:00 | {{ p.peak_hour_orders }} | {{ p.peak_hour_share_pct }}% |
+      {%- endfor %}
+
+  - id: route_severity_alert
+    type: io.kestra.plugin.core.flow.Switch
+    value: "{{ outputs.severity_rollup.row.fleet_severity }}"
+    cases:
+      CRITICAL:
+        - id: log_critical_alert
+          type: io.kestra.plugin.core.log.Log
+          level: WARN
+          message: |
+            [CRITICAL] Store {{ outputs.severity_rollup.row.store_to_watch }} dropped {{ outputs.severity_rollup.row.worst_change_pct }}%
+            in the last {{ inputs.period_days }} days. Downstream incident responder triggered via Flow trigger.
+      ELEVATED:
+        - id: log_elevated_watch
+          type: io.kestra.plugin.core.log.Log
+          level: WARN
+          message: |
+            [ELEVATED] Store {{ outputs.severity_rollup.row.store_to_watch }} slipped {{ outputs.severity_rollup.row.worst_change_pct }}%.
+            Review perishable waste on {{ outputs.severity_rollup.row.highest_perishable_sku }} and VIP win-back cohorts.
+    defaults:
+      - id: log_healthy_fleet
+        type: io.kestra.plugin.core.log.Log
+        level: INFO
+        message: |
+          [HEALTHY] All active Jaffle Shop stores are within tolerance. Fleet revenue: ${{ outputs.severity_rollup.row.fleet_current_revenue_usd }}
+          ({{ outputs.severity_rollup.row.fleet_change_pct }}% vs prior {{ inputs.period_days }}d).
+
+outputs:
+  - id: ops_briefing
+    type: FILE
+    value: "{{ outputs.write_ops_briefing.uri }}"
+
+  - id: sku_unit_economics_csv
+    type: FILE
+    value: "{{ outputs.export_margin_csv.uri }}"
+
+  - id: fleet_severity
+    type: STRING
+    value: "{{ outputs.severity_rollup.row.fleet_severity }}"
+
+  - id: store_to_watch
+    type: STRING
+    value: "{{ outputs.severity_rollup.row.store_to_watch }}"
+
+triggers:
+  - id: daily_ops_digest
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 7 * * *"
+    disabled: true
+
+  - id: on_demand_audit_webhook
+    type: io.kestra.plugin.core.trigger.Webhook
+    key: "jaffle-ops-sentinel-audit"
+    disabled: true
